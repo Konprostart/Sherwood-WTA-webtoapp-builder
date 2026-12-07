@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -89,7 +90,8 @@ fun Composer(
     onDismissSlash: () -> Unit,
     onPickMention: (String) -> Unit,
     onDismissMention: () -> Unit,
-    onToggleAutoApprove: () -> Unit,
+    onToggleAutoApprove: (Boolean) -> Unit,
+    onSelectApprovalMode: (com.sherwood.wta.core.agent.permission.AgentApprovalMode) -> Unit,
 
     onTriggerSlash: () -> Unit,
 
@@ -146,8 +148,8 @@ fun Composer(
         )
 
         ModeChipRow(
-            autoApprove = state.autoApprove,
-            onToggleAuto = onToggleAutoApprove,
+            approvalMode = state.approvalMode,
+            onSelectApprovalMode = onSelectApprovalMode,
             onTriggerSlash = onTriggerSlash,
             currentModelLabel = state.currentModelLabel,
             modelMissing = state.modelMissing,
@@ -704,8 +706,8 @@ private fun SuggestionRow(
 
 @Composable
 private fun ModeChipRow(
-    autoApprove: Boolean,
-    onToggleAuto: () -> Unit,
+    approvalMode: com.sherwood.wta.core.agent.permission.AgentApprovalMode,
+    onSelectApprovalMode: (com.sherwood.wta.core.agent.permission.AgentApprovalMode) -> Unit,
     onTriggerSlash: () -> Unit,
     currentModelLabel: String,
     modelMissing: Boolean,
@@ -733,12 +735,9 @@ private fun ModeChipRow(
         horizontalArrangement = Arrangement.spacedBy(WtaSpacing.Small),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ModeChip(
-            label = if (autoApprove) Strings.agentAutoModeLabel
-            else Strings.agentManualModeLabel,
-            icon = if (autoApprove) Icons.Outlined.Bolt else Icons.Outlined.Shield,
-            primary = autoApprove,
-            onClick = onToggleAuto
+        ApprovalModeChip(
+            mode = approvalMode,
+            onSelect = onSelectApprovalMode
         )
 
         ModeChip(
@@ -901,6 +900,78 @@ private fun ContextChip(
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
+        }
+    }
+}
+
+/**
+ * The four-level approval selector, mirroring the upstream harness header control: a chip
+ * showing the current level that opens a menu with all four modes.
+ */
+@Composable
+private fun ApprovalModeChip(
+    mode: com.sherwood.wta.core.agent.permission.AgentApprovalMode,
+    onSelect: (com.sherwood.wta.core.agent.permission.AgentApprovalMode) -> Unit
+) {
+    var expanded by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
+    val primary = mode.skipsPrompt
+    val label = Strings.agentApprovalModeLabel(mode)
+    Box {
+        com.sherwood.wta.ui.design.WtaCard(
+            onClick = { expanded = true },
+            tone = if (primary) com.sherwood.wta.ui.design.WtaCardTone.Highlighted
+            else com.sherwood.wta.ui.design.WtaCardTone.Surface,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                horizontal = WtaSpacing.Small,
+                vertical = 2.dp
+            )
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = if (primary) Icons.Outlined.Bolt else Icons.Outlined.Shield,
+                    contentDescription = null,
+                    tint = if (primary) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(WtaSize.IconSmall - 2.dp)
+                )
+                Spacer(Modifier.width(WtaSpacing.Tiny + 2.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    color = if (primary) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface
+                )
+                Icon(
+                    imageVector = Icons.Outlined.ArrowDropDown,
+                    contentDescription = null,
+                    tint = if (primary) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(WtaSize.IconSmall - 2.dp)
+                )
+            }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            com.sherwood.wta.core.agent.permission.AgentApprovalMode.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(Strings.agentApprovalModeLabel(option)) },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                    trailingIcon = {
+                        if (option == mode) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(WtaSize.IconSmall - 2.dp)
+                            )
+                        }
+                    }
+                )
+            }
         }
     }
 }

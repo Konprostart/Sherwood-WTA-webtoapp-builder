@@ -178,18 +178,34 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
         observeCurrentModel()
     }
 
+    /**
+     * One collector drives three things from the same persisted value: the UI chip, the
+     * engine's level, and any prompt left open by the change. Keeping them on a single
+     * Flow is what prevents a UI/engine mismatch.
+     */
     private fun observeAutoApprovePref() {
         viewModelScope.launch {
-            prefs.autoApproveFlow.collect { enabled ->
-                _ui.update { it.copy(autoApprove = enabled) }
-                applyAutoApproveToService(enabled)
+            prefs.approvalModeFlow.collect { mode ->
+                _ui.update {
+                    it.copy(
+                        autoApprove = mode.skipsPrompt,
+                        approvalMode = mode
+                    )
+                }
+                applyApprovalModeToService(mode)
+                settlePendingPermission(mode)
             }
         }
     }
 
-    private fun applyAutoApproveToService(enabled: Boolean) {
+    private fun applyApprovalModeToService(
+        mode: com.sherwood.wta.core.agent.permission.AgentApprovalMode
+    ) {
         val checker = service?.permissionChecker ?: return
-        checker.syncAutoApprove(enabled)
+        if (checker.approvalMode == mode) return
+        checker.setApprovalMode(mode)
+        // Grants earned at a different level must not survive the change.
+        checker.clearRememberedGrants()
     }
 
     private fun observeCurrentModel() {
@@ -257,17 +273,35 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAutoApprove(enabled: Boolean) {
-        viewModelScope.launch {
-            prefs.setAutoApprove(enabled)
-            if (enabled) {
-                _ui.value.pendingPermission?.toolCallId?.let { id ->
-                    answerPermission(
-                        id,
-                        com.sherwood.wta.core.agent.permission.PermissionResponse.Allow
-                    )
-                }
-            }
-        }
+        setApprovalMode(
+            if (enabled) com.sherwood.wta.core.agent.permission.AgentApprovalMode.FULL_AUTO
+            else com.sherwood.wta.core.agent.permission.AgentApprovalMode.CONFIRM_RISKY
+        )
+    }
+
+    /**
+     * Single entry point for changing the approval level.
+     *
+     * Writing the preference is the only mutation; [observeApprovalModePref] then updates
+     * the UI state and the engine from the same Flow, so the chip, the dialog visibility and
+     * the `PermissionChecker` can never drift apart.
+     */
+    fun setApprovalMode(mode: com.sherwood.wta.core.agent.permission.AgentApprovalMode) {
+        viewModelScope.launch { prefs.setApprovalMode(mode) }
+    }
+
+    /**
+     * A prompt that is still open when the level becomes fully autonomous is answered
+     * instead of being left to the 10-minute prompter timeout: the engine would otherwise
+     * sit suspended on a dialog the UI no longer shows.
+     */
+    private fun settlePendingPermission(mode: com.sherwood.wta.core.agent.permission.AgentApprovalMode) {
+        if (!mode.skipsPrompt) return
+        val pending = _ui.value.pendingPermission ?: return
+        answerPermission(
+            pending.toolCallId,
+            com.sherwood.wta.core.agent.permission.PermissionResponse.Allow
+        )
     }
 
     fun toggleChangesReview() {
@@ -1967,7 +2001,9 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        applyAutoApproveToService(_ui.value.autoApprove)
+        // The preference Flow may have emitted before the service bound; push the
+        // current level once more so the engine starts on the level the UI shows.
+        applyApprovalModeToService(_ui.value.approvalMode)
 
         // The Auto Prompt screen may have navigated here before the service finished
         // binding; a pending run starts as soon as both sides are ready.

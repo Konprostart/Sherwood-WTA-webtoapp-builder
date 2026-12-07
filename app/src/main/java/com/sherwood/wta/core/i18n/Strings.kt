@@ -1605,6 +1605,21 @@ object Strings {
     val agentKindChromeExtension: String get() = StringsB.agentKindChromeExtension
     val agentAutoModeLabel: String get() = StringsB.agentAutoModeLabel
     val agentManualModeLabel: String get() = StringsB.agentManualModeLabel
+
+    /** Localized name of the four agent approval levels. */
+    fun agentApprovalModeLabel(
+        mode: com.sherwood.wta.core.agent.permission.AgentApprovalMode
+    ): String = when (mode) {
+        com.sherwood.wta.core.agent.permission.AgentApprovalMode.CONFIRM_ALL ->
+            StringsB.agentApprovalConfirmAll
+        com.sherwood.wta.core.agent.permission.AgentApprovalMode.CONFIRM_RISKY ->
+            StringsB.agentApprovalConfirmRisky
+        com.sherwood.wta.core.agent.permission.AgentApprovalMode.FULL_AUTO ->
+            StringsB.agentApprovalFullAuto
+        com.sherwood.wta.core.agent.permission.AgentApprovalMode.FULL_ACCESS ->
+            StringsB.agentApprovalFullAccess
+    }
+    val agentManualModeLabel: String get() = StringsB.agentManualModeLabel
     val agentSlashChipLabel: String get() = StringsB.agentSlashChipLabel
     val agentChangesReviewHeader: String get() = StringsB.agentChangesReviewHeader
     val agentChangesReviewUndoAll: String get() = StringsB.agentChangesReviewUndoAll

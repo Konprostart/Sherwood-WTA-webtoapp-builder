@@ -394,7 +394,8 @@ fun AgentScreen(
                     onDismissSlash = vm::dismissSlash,
                     onPickMention = vm::pickFileMention,
                     onDismissMention = vm::dismissMention,
-                    onToggleAutoApprove = { vm.setAutoApprove(!state.autoApprove) },
+                    onToggleAutoApprove = { vm.setAutoApprove(it) },
+                    onSelectApprovalMode = { mode -> vm.setApprovalMode(mode) },
 
                     onTriggerSlash = { vm.setComposerText("/") },
 
@@ -455,11 +456,11 @@ fun AgentScreen(
         onSelectFile = { path -> vm.setPreviewFile(path) }
     )
 
+    // Render from the request itself. Hiding the dialog by mode left the engine suspended
+    // on a prompt nobody could answer; the ViewModel now settles such requests, and the
+    // dialog stays tied to `pendingPermission` so the two can never disagree.
     state.pendingPermission?.let { req ->
-
-        if (!state.autoApprove) {
-            PermissionDialog(req, onResponse = { vm.answerPermission(req.toolCallId, it) })
-        }
+        PermissionDialog(req, onResponse = { vm.answerPermission(req.toolCallId, it) })
     }
     state.pendingChoice?.let { req ->
         ChoiceBottomSheet(req, onResponse = { vm.answerChoice(req.id, it) })

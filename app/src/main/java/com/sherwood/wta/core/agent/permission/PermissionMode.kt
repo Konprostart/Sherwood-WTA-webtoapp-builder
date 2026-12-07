@@ -1,5 +1,12 @@
 package com.sherwood.wta.core.agent.permission
 
+/**
+ * Session-level mode of the agent run.
+ *
+ * The user-facing permission choice lives in [AgentApprovalMode]; this type only carries
+ * the per-session plan/dream overlays. [Default] is the ordinary execution state and takes
+ * its allow/deny behaviour from the selected [AgentApprovalMode].
+ */
 enum class PermissionMode { Default, AutoApprove, Plan, Dream }
 
 enum class PermissionDecision { Allow, Deny }

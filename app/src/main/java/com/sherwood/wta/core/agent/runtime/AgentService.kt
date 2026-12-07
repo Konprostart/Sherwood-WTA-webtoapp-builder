@@ -18,6 +18,7 @@ import com.sherwood.wta.core.agent.llm.LlmMessage
 import com.sherwood.wta.core.agent.engine.AbortController
 import com.sherwood.wta.core.agent.engine.AgentEngine
 import com.sherwood.wta.core.agent.engine.AgentEvent
+import com.sherwood.wta.core.agent.permission.AgentApprovalMode
 import com.sherwood.wta.core.agent.permission.PermissionChecker
 import com.sherwood.wta.core.agent.permission.PermissionMode
 import com.sherwood.wta.core.agent.permission.PermissionPrompter
@@ -60,7 +61,7 @@ class AgentService : Service() {
     val gateway: LlmGateway get() = gatewayLazy.value
 
     val permissionPrompter = PermissionPrompter()
-    val permissionChecker = PermissionChecker(permissionPrompter, initialMode = PermissionMode.Default)
+    val permissionChecker = PermissionChecker(permissionPrompter, initialApprovalMode = AgentApprovalMode.DEFAULT)
 
     private val _events = MutableSharedFlow<AgentEvent>(
         replay = 0,

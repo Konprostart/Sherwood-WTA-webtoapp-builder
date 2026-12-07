@@ -4,19 +4,32 @@ import com.sherwood.wta.core.agent.tool.Tool
 import com.sherwood.wta.core.agent.tool.ToolContext
 import com.google.gson.JsonObject
 
+/**
+ * The permission gate for agent tool calls.
+ *
+ * Two axes decide a call:
+ *  - [sessionMode] — the per-session overlay (Plan / Dream). It outranks the user's level.
+ *  - [approvalMode] — the user's selected [AgentApprovalMode], the single source of truth
+ *    that the composer selector, the persisted preference and this checker all read.
+ *
+ * The checker never keeps a second copy of the user's level; [setApprovalMode] is the only
+ * way it changes, and [AgentViewModel] pushes the persisted value into it and into the UI
+ * state from the same Flow, so the screen and the engine cannot disagree.
+ */
 class PermissionChecker(
     private val prompter: PermissionPrompter,
-    initialMode: PermissionMode = PermissionMode.Default
+    initialApprovalMode: AgentApprovalMode = AgentApprovalMode.DEFAULT
 ) {
 
-    @Volatile var mode: PermissionMode = initialMode
+    @Volatile var approvalMode: AgentApprovalMode = initialApprovalMode
         private set
 
-    // Baseline mode outside plan sessions. Plan mode is a temporary overlay on top
-    // of this baseline; approve()/resetToBaseline() return to it so an enabled
-    // auto-approve preference survives a plan round-trip, and a Plan mode left
-    // over from an abandoned plan review never leaks into later sessions.
-    @Volatile private var baselineMode: PermissionMode = initialMode
+    /** Session overlay: Plan and Dream narrow what [approvalMode] would otherwise allow. */
+    @Volatile var sessionMode: PermissionMode = PermissionMode.Default
+        private set
+
+    /** Kept for callers that only care whether the session is in plan mode. */
+    val mode: PermissionMode get() = sessionMode
 
     private val alwaysAllow = mutableSetOf<String>()
 
@@ -27,47 +40,89 @@ class PermissionChecker(
     )
     private val planWriteTools = setOf("Write", "Edit", "Delete")
 
-    fun allowedToolNames(): Set<String>? = when (mode) {
+    fun allowedToolNames(): Set<String>? = when (sessionMode) {
         PermissionMode.Plan -> planAllowedTools + planWriteTools
         else -> null
     }
 
+    /**
+     * Applies the user's persisted level. Only the approval axis changes; an active Plan or
+     * Dream overlay is left in place so a preference update mid-plan cannot silently
+     * re-allow writes the plan prompt forbids.
+     */
+    fun setApprovalMode(newMode: AgentApprovalMode) {
+        approvalMode = newMode
+    }
+
+    /** Enters a session overlay. [PermissionMode.Default] clears it. */
     fun setMode(newMode: PermissionMode) {
-        mode = newMode
+        sessionMode = if (newMode == PermissionMode.AutoApprove) {
+            // Legacy callers used AutoApprove to mean "full auto"; treat it as such.
+            approvalMode = AgentApprovalMode.FULL_AUTO
+            PermissionMode.Default
+        } else {
+            newMode
+        }
     }
 
     /**
-     * Record the user's auto-approve preference as the baseline mode. Applied
-     * immediately only when no plan session is active — clobbering an active
-     * Plan mode here would silently re-allow writes the plan prompt forbids.
+     * Backwards-compatible bridge for the retired two-state toggle. Maps onto the same
+     * four-level axis instead of a separate boolean so there is still one source of truth.
      */
     fun syncAutoApprove(enabled: Boolean) {
-        baselineMode = if (enabled) PermissionMode.AutoApprove else PermissionMode.Default
-        if (mode != PermissionMode.Plan) mode = baselineMode
+        setApprovalMode(
+            if (enabled) AgentApprovalMode.FULL_AUTO else AgentApprovalMode.CONFIRM_RISKY
+        )
     }
 
-    /** Drop any active Plan overlay and return to the baseline mode. */
+    /** Drop any active overlay and return to ordinary execution. */
     fun resetToBaseline() {
-        mode = baselineMode
+        sessionMode = PermissionMode.Default
     }
 
     fun isAlwaysAllowed(toolName: String): Boolean = toolName in alwaysAllow
 
+    /** Clears remembered "always allow" grants; called when the level changes. */
+    fun clearRememberedGrants() {
+        alwaysAllow.clear()
+    }
+
     suspend fun check(tool: Tool, args: JsonObject, ctx: ToolContext): PermissionDecision {
-        return when (mode) {
-            // Auto-approve covers routine work, never a push to a remote: a tool that
-            // requires a fresh approval is asked here too. Plan/Dream keep their own
-            // rules, which always deny a write outside the plan file.
-            PermissionMode.AutoApprove ->
-                if (tool.requiresFreshApproval() && !tool.isReadOnly()) {
-                    checkDefault(tool, args, ctx)
-                } else {
-                    PermissionDecision.Allow
-                }
+        return when (sessionMode) {
             PermissionMode.Plan -> checkPlan(tool, args, ctx)
             PermissionMode.Dream -> checkDream(tool, args, ctx)
-            PermissionMode.Default -> checkDefault(tool, args, ctx)
+            PermissionMode.Default, PermissionMode.AutoApprove -> checkApproval(tool, args, ctx)
         }
+    }
+
+    private suspend fun checkApproval(
+        tool: Tool,
+        args: JsonObject,
+        ctx: ToolContext
+    ): PermissionDecision = when (approvalMode) {
+        // Strictest: every call asks, including reads. Saved grants are ignored so the
+        // level means what it says.
+        AgentApprovalMode.CONFIRM_ALL -> checkUnsafe(tool, args, ctx, ignoreGrants = true)
+
+        // Reads run freely; everything that changes state asks once per tool.
+        AgentApprovalMode.CONFIRM_RISKY ->
+            if (tool.isReadOnly()) {
+                PermissionDecision.Allow
+            } else {
+                checkUnsafe(tool, args, ctx, ignoreGrants = false)
+            }
+
+        // Runs automatically. A push to a remote stays a fresh, unskippable approval.
+        AgentApprovalMode.FULL_AUTO ->
+            if (tool.requiresFreshApproval()) {
+                checkUnsafe(tool, args, ctx, ignoreGrants = true)
+            } else {
+                PermissionDecision.Allow
+            }
+
+        // Full autonomy: no approvals at all. The guard rails live in the tool layer
+        // (workspace containment and host-safety), not in this gate.
+        AgentApprovalMode.FULL_ACCESS -> PermissionDecision.Allow
     }
 
     private fun checkPlan(tool: Tool, args: JsonObject, ctx: ToolContext): PermissionDecision {
@@ -92,12 +147,19 @@ class PermissionChecker(
         return PermissionDecision.Deny
     }
 
-    private suspend fun checkDefault(tool: Tool, args: JsonObject, ctx: ToolContext): PermissionDecision {
-        if (tool.isReadOnly()) return PermissionDecision.Allow
+    /** Ask-the-user path shared by the interactive levels. */
+    private suspend fun checkUnsafe(
+        tool: Tool,
+        args: JsonObject,
+        ctx: ToolContext,
+        ignoreGrants: Boolean
+    ): PermissionDecision {
         // A tool that pushes to a remote is approved per call: a remembered grant (only
         // possible from an older build) is ignored and "Always allow" is not offered.
         val freshApprovalRequired = tool.requiresFreshApproval()
-        if (!freshApprovalRequired && tool.name in alwaysAllow) return PermissionDecision.Allow
+        if (!ignoreGrants && !freshApprovalRequired && tool.name in alwaysAllow) {
+            return PermissionDecision.Allow
+        }
         val req = PermissionRequest(
             toolCallId = "perm-${System.nanoTime()}",
             toolName = tool.name,

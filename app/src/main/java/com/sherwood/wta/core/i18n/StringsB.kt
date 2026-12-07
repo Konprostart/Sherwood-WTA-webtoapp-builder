@@ -6696,6 +6696,56 @@ object StringsB {
         AppLanguage.KOREAN -> "수동"
     }
 
+    // Four agent approval levels, strictest to most autonomous.
+    val agentApprovalConfirmAll: String get() = when (Strings.lang) {
+        AppLanguage.CHINESE -> "每次确认"
+        AppLanguage.ENGLISH -> "Confirm everything"
+        AppLanguage.ARABIC -> "تأكيد كل شيء"
+        AppLanguage.PORTUGUESE -> "Confirmar tudo"
+        AppLanguage.SPANISH -> "Confirmar todo"
+        AppLanguage.FRENCH -> "Tout confirmer"
+        AppLanguage.GERMAN -> "Alles bestätigen"
+        AppLanguage.RUSSIAN -> "Подтверждать всё"
+        AppLanguage.JAPANESE -> "すべて確認"
+        AppLanguage.KOREAN -> "모두 확인"
+    }
+    val agentApprovalConfirmRisky: String get() = when (Strings.lang) {
+        AppLanguage.CHINESE -> "确认风险操作"
+        AppLanguage.ENGLISH -> "Confirm risky actions"
+        AppLanguage.ARABIC -> "تأكيد الإجراءات الخطرة"
+        AppLanguage.PORTUGUESE -> "Confirmar ações arriscadas"
+        AppLanguage.SPANISH -> "Confirmar acciones de riesgo"
+        AppLanguage.FRENCH -> "Confirmer les actions risquées"
+        AppLanguage.GERMAN -> "Riskante Aktionen bestätigen"
+        AppLanguage.RUSSIAN -> "Подтверждать рискованные действия"
+        AppLanguage.JAPANESE -> "危険な操作を確認"
+        AppLanguage.KOREAN -> "위험한 작업 확인"
+    }
+    val agentApprovalFullAuto: String get() = when (Strings.lang) {
+        AppLanguage.CHINESE -> "全自动"
+        AppLanguage.ENGLISH -> "Full auto"
+        AppLanguage.ARABIC -> "تلقائي بالكامل"
+        AppLanguage.PORTUGUESE -> "Automático total"
+        AppLanguage.SPANISH -> "Automático total"
+        AppLanguage.FRENCH -> "Automatique total"
+        AppLanguage.GERMAN -> "Vollautomatisch"
+        AppLanguage.RUSSIAN -> "Полный автомат"
+        AppLanguage.JAPANESE -> "完全自動"
+        AppLanguage.KOREAN -> "전체 자동"
+    }
+    val agentApprovalFullAccess: String get() = when (Strings.lang) {
+        AppLanguage.CHINESE -> "完全访问"
+        AppLanguage.ENGLISH -> "Full access"
+        AppLanguage.ARABIC -> "وصول كامل"
+        AppLanguage.PORTUGUESE -> "Acesso total"
+        AppLanguage.SPANISH -> "Acceso total"
+        AppLanguage.FRENCH -> "Accès complet"
+        AppLanguage.GERMAN -> "Vollzugriff"
+        AppLanguage.RUSSIAN -> "Полный доступ"
+        AppLanguage.JAPANESE -> "フルアクセス"
+        AppLanguage.KOREAN -> "전체 접근"
+    }
+
     val agentSlashChipLabel: String get() = when (Strings.lang) {
         AppLanguage.CHINESE -> "命令"
         AppLanguage.ENGLISH -> "Commands"

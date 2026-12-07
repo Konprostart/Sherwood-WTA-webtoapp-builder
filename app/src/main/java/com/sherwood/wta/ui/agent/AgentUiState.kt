@@ -104,6 +104,14 @@ data class AgentUiState(
 
     val saveAsAppInFlight: Boolean = false,
 
+    /**
+     * The selected approval level — the single source of truth shared with the engine.
+     * [autoApprove] is kept as a derived convenience for existing call sites and is always
+     * `approvalMode.skipsPrompt`.
+     */
+    val approvalMode: com.sherwood.wta.core.agent.permission.AgentApprovalMode =
+        com.sherwood.wta.core.agent.permission.AgentApprovalMode.DEFAULT,
+
     val autoApprove: Boolean = false,
 
     val pendingChanges: List<PendingChange> = emptyList(),
