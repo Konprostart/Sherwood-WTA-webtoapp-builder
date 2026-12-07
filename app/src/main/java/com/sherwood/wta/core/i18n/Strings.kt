@@ -1619,7 +1619,6 @@ object Strings {
         com.sherwood.wta.core.agent.permission.AgentApprovalMode.FULL_ACCESS ->
             StringsB.agentApprovalFullAccess
     }
-    val agentManualModeLabel: String get() = StringsB.agentManualModeLabel
     val agentSlashChipLabel: String get() = StringsB.agentSlashChipLabel
     val agentChangesReviewHeader: String get() = StringsB.agentChangesReviewHeader
     val agentChangesReviewUndoAll: String get() = StringsB.agentChangesReviewUndoAll
