@@ -29,9 +29,16 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class ApprovalModePermissionTest {
 
+    /**
+     * Passed into [Harness] explicitly: the harness is a static nested class so JUnit can
+     * instantiate the test class, which it cannot do while a private inner class captures
+     * the outer test instance (InvalidTestClassError at initialization).
+     */
+    private val appContext: Context = ApplicationProvider.getApplicationContext()
+
     @Test
     fun `confirm everything asks even for read only tools`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.CONFIRM_ALL)
+        val harness = Harness(AgentApprovalMode.CONFIRM_ALL, appContext)
         val read = FakeTool("Read", readOnly = true)
 
         val decision = harness.answerAll(allow = true) { harness.check(read) }
@@ -42,7 +49,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `confirm everything ignores a remembered grant`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.CONFIRM_ALL)
+        val harness = Harness(AgentApprovalMode.CONFIRM_ALL, appContext)
         val write = FakeTool("Write", readOnly = false)
 
         harness.checker.clearRememberedGrants()
@@ -57,7 +64,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `confirm risky lets reads run without a prompt`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.CONFIRM_RISKY)
+        val harness = Harness(AgentApprovalMode.CONFIRM_RISKY, appContext)
 
         val decision = harness.check(FakeTool("Read", readOnly = true))
 
@@ -67,7 +74,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `confirm risky prompts before a write`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.CONFIRM_RISKY)
+        val harness = Harness(AgentApprovalMode.CONFIRM_RISKY, appContext)
 
         val decision = harness.answerAll(allow = true) {
             harness.check(FakeTool("Write", readOnly = false))
@@ -79,7 +86,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `confirm risky honours a deny`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.CONFIRM_RISKY)
+        val harness = Harness(AgentApprovalMode.CONFIRM_RISKY, appContext)
 
         val decision = harness.answerAll(allow = false) {
             harness.check(FakeTool("Write", readOnly = false))
@@ -90,7 +97,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `full auto runs ordinary writes without a prompt`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.FULL_AUTO)
+        val harness = Harness(AgentApprovalMode.FULL_AUTO, appContext)
 
         val decision = harness.check(FakeTool("Write", readOnly = false))
 
@@ -100,7 +107,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `full auto still asks before an irreversible remote action`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.FULL_AUTO)
+        val harness = Harness(AgentApprovalMode.FULL_AUTO, appContext)
         val push = FakeTool("Edit", readOnly = false, freshApproval = true)
 
         val decision = harness.answerAll(allow = true) { harness.check(push) }
@@ -111,7 +118,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `full auto keeps asking on every irreversible remote action`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.FULL_AUTO)
+        val harness = Harness(AgentApprovalMode.FULL_AUTO, appContext)
         val push = FakeTool("Edit", readOnly = false, freshApproval = true)
 
         harness.answerAll(allow = true, rememberFirst = true) {
@@ -125,7 +132,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `full access never prompts`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.FULL_ACCESS)
+        val harness = Harness(AgentApprovalMode.FULL_ACCESS, appContext)
         val push = FakeTool("Edit", readOnly = false, freshApproval = true)
 
         val write = harness.check(FakeTool("Write", readOnly = false))
@@ -138,7 +145,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `plan mode outranks full access and restricts the tool list`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.FULL_ACCESS)
+        val harness = Harness(AgentApprovalMode.FULL_ACCESS, appContext)
         assertThat(harness.checker.allowedToolNames()).isNull()
 
         harness.checker.setMode(PermissionMode.Plan)
@@ -157,7 +164,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `changing the level mid run changes the gate immediately`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.CONFIRM_RISKY)
+        val harness = Harness(AgentApprovalMode.CONFIRM_RISKY, appContext)
         val write = FakeTool("Write", readOnly = false)
 
         harness.answerAll(allow = true) { harness.check(write) }
@@ -172,7 +179,7 @@ class ApprovalModePermissionTest {
 
     @Test
     fun `clearing remembered grants restores prompting`() = runBlocking {
-        val harness = Harness(AgentApprovalMode.CONFIRM_RISKY)
+        val harness = Harness(AgentApprovalMode.CONFIRM_RISKY, appContext)
         val write = FakeTool("Write", readOnly = false)
 
         harness.answerAll(allow = true, rememberFirst = true) {
@@ -187,12 +194,11 @@ class ApprovalModePermissionTest {
         assertThat(harness.prompts.get()).isEqualTo(2)
     }
 
-    private inner class Harness(mode: AgentApprovalMode) {
+    private class Harness(mode: AgentApprovalMode, context: Context) {
         val prompter = PermissionPrompter()
         val checker = PermissionChecker(prompter, initialApprovalMode = mode)
         val prompts = AtomicInteger()
         val allowAlwaysOffered = Collections.synchronizedList(mutableListOf<Boolean>())
-        private val context = ApplicationProvider.getApplicationContext<Context>()
         val ctx: ToolContext = toolContext(context, prompter, sessionId = "approval-mode-test")
 
         fun check(tool: Tool): PermissionDecision = runBlocking {
