@@ -37,7 +37,7 @@ class ApprovalModePermissionTest {
     private val appContext: Context = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun `confirm everything asks even for read only tools`() = runBlocking {
+    fun `confirm everything asks even for read only tools`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.CONFIRM_ALL, appContext)
         val read = FakeTool("Read", readOnly = true)
 
@@ -48,7 +48,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `confirm everything ignores a remembered grant`() = runBlocking {
+    fun `confirm everything ignores a remembered grant`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.CONFIRM_ALL, appContext)
         val write = FakeTool("Write", readOnly = false)
 
@@ -63,7 +63,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `confirm risky lets reads run without a prompt`() = runBlocking {
+    fun `confirm risky lets reads run without a prompt`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.CONFIRM_RISKY, appContext)
 
         val decision = harness.check(FakeTool("Read", readOnly = true))
@@ -73,7 +73,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `confirm risky prompts before a write`() = runBlocking {
+    fun `confirm risky prompts before a write`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.CONFIRM_RISKY, appContext)
 
         val decision = harness.answerAll(allow = true) {
@@ -85,7 +85,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `confirm risky honours a deny`() = runBlocking {
+    fun `confirm risky honours a deny`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.CONFIRM_RISKY, appContext)
 
         val decision = harness.answerAll(allow = false) {
@@ -96,7 +96,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `full auto runs ordinary writes without a prompt`() = runBlocking {
+    fun `full auto runs ordinary writes without a prompt`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.FULL_AUTO, appContext)
 
         val decision = harness.check(FakeTool("Write", readOnly = false))
@@ -106,7 +106,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `full auto still asks before an irreversible remote action`() = runBlocking {
+    fun `full auto still asks before an irreversible remote action`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.FULL_AUTO, appContext)
         val push = FakeTool("Edit", readOnly = false, freshApproval = true)
 
@@ -117,7 +117,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `full auto keeps asking on every irreversible remote action`() = runBlocking {
+    fun `full auto keeps asking on every irreversible remote action`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.FULL_AUTO, appContext)
         val push = FakeTool("Edit", readOnly = false, freshApproval = true)
 
@@ -131,7 +131,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `full access never prompts`() = runBlocking {
+    fun `full access never prompts`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.FULL_ACCESS, appContext)
         val push = FakeTool("Edit", readOnly = false, freshApproval = true)
 
@@ -144,7 +144,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `plan mode outranks full access and restricts the tool list`() = runBlocking {
+    fun `plan mode outranks full access and restricts the tool list`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.FULL_ACCESS, appContext)
         assertThat(harness.checker.allowedToolNames()).isNull()
 
@@ -163,7 +163,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `changing the level mid run changes the gate immediately`() = runBlocking {
+    fun `changing the level mid run changes the gate immediately`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.CONFIRM_RISKY, appContext)
         val write = FakeTool("Write", readOnly = false)
 
@@ -178,7 +178,7 @@ class ApprovalModePermissionTest {
     }
 
     @Test
-    fun `clearing remembered grants restores prompting`() = runBlocking {
+    fun `clearing remembered grants restores prompting`(): Unit = runBlocking {
         val harness = Harness(AgentApprovalMode.CONFIRM_RISKY, appContext)
         val write = FakeTool("Write", readOnly = false)
 
