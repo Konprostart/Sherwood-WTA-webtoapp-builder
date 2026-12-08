@@ -45,6 +45,10 @@ jobs:
 
       - name: Download code
         uses: actions/checkout@v6
+        with:
+          # A tag push checks out one commit by default, so the APK source commit
+          # would be absent and the ancestry assertion below could not run.
+          fetch-depth: 0
 
       - name: Assert the APK source commit is reachable from this tag
         run: |
