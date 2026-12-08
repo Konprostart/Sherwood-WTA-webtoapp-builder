@@ -118,6 +118,26 @@ jobs:
             :app:assembleGplayRelease \
             :app:bundleGplayRelease
 
+      - name: Fetch the audited Standard APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The Standard APK is published from a pre-audited build artifact, never a
+          # fresh compile. Audit the candidate build, then pin its artifact ID and
+          # SHA-256 here before tagging: this step fails closed rather than falling
+          # back to the Gradle output.
+          if [ -z "${SHERWOOD_STANDARD_APK_ARTIFACT_ID:-}" ] || [ -z "${SHERWOOD_STANDARD_APK_SHA256:-}" ]; then
+            echo "::error::No audited Standard APK is pinned. Audit a build artifact, then set"
+            echo "::error::SHERWOOD_STANDARD_APK_ARTIFACT_ID and SHERWOOD_STANDARD_APK_SHA256."
+            echo "::error::Refusing to publish a Gradle-built Standard APK in its place."
+            exit 1
+          fi
+          mkdir -p /tmp/verified
+          art_id="$SHERWOOD_STANDARD_APK_ARTIFACT_ID"
+          api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${art_id}/zip"
+          curl -sSL -H "Authorization: token ${GH_TOKEN}" -o /tmp/verified/artifact.zip "$api"
+          unzip -o /tmp/verified/artifact.zip -d /tmp/verified/ >/dev/null
+          mv /tmp/verified/Sherwood-WTA-signed-*.apk /tmp/verified/sherwood-standard.apk
       - name: Verify APK signatures
         env:
           # SHA-256 of the release certificate, from the repository variable
@@ -199,26 +219,6 @@ jobs:
           fi
           echo "Bundle signer pin OK: $actual"
 
-      - name: Fetch the audited Standard APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # The Standard APK is published from a pre-audited build artifact, never a
-          # fresh compile. Audit the candidate build, then pin its artifact ID and
-          # SHA-256 here before tagging: this step fails closed rather than falling
-          # back to the Gradle output.
-          if [ -z "${SHERWOOD_STANDARD_APK_ARTIFACT_ID:-}" ] || [ -z "${SHERWOOD_STANDARD_APK_SHA256:-}" ]; then
-            echo "::error::No audited Standard APK is pinned. Audit a build artifact, then set"
-            echo "::error::SHERWOOD_STANDARD_APK_ARTIFACT_ID and SHERWOOD_STANDARD_APK_SHA256."
-            echo "::error::Refusing to publish a Gradle-built Standard APK in its place."
-            exit 1
-          fi
-          mkdir -p /tmp/verified
-          art_id="$SHERWOOD_STANDARD_APK_ARTIFACT_ID"
-          api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${art_id}/zip"
-          curl -sSL -H "Authorization: token ${GH_TOKEN}" -o /tmp/verified/artifact.zip "$api"
-          unzip -o /tmp/verified/artifact.zip -d /tmp/verified/ >/dev/null
-          mv /tmp/verified/Sherwood-WTA-signed-*.apk /tmp/verified/sherwood-standard.apk
 
       - name: Rename artifacts
         run: |
