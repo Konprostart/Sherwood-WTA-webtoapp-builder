@@ -26,8 +26,10 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      # Exact bytes of the audited Standard APK that this release publishes.
-      SHERWOOD_STANDARD_APK_SHA256: 5892d2d30f832358d1c4af5f6a6d8f1f8a3647045a45b54abca29c0c48391d45
+      # Pinned by the audited build artifact for THIS release. Both must be set
+      # before the tag is created; the fetch step refuses to publish otherwise.
+      SHERWOOD_STANDARD_APK_ARTIFACT_ID: ""
+      SHERWOOD_STANDARD_APK_SHA256: ""
 
     steps:
       - name: Check signing secrets are configured
@@ -192,11 +194,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The Standard APK is not rebuilt: it is the artifact produced by the
-          # signed branch build and reviewed byte-for-byte before this release.
-          # Its SHA-256 is pinned below; anything else aborts the release.
+          # The Standard APK is published from a pre-audited build artifact, never a
+          # fresh compile. Audit the candidate build, then pin its artifact ID and
+          # SHA-256 here before tagging: this step fails closed rather than falling
+          # back to the Gradle output.
+          if [ -z "${SHERWOOD_STANDARD_APK_ARTIFACT_ID:-}" ] || [ -z "${SHERWOOD_STANDARD_APK_SHA256:-}" ]; then
+            echo "::error::No audited Standard APK is pinned. Audit a build artifact, then set"
+            echo "::error::SHERWOOD_STANDARD_APK_ARTIFACT_ID and SHERWOOD_STANDARD_APK_SHA256."
+            echo "::error::Refusing to publish a Gradle-built Standard APK in its place."
+            exit 1
+          fi
           mkdir -p /tmp/verified
-          art_id="16137348387"
+          art_id="$SHERWOOD_STANDARD_APK_ARTIFACT_ID"
           api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${art_id}/zip"
           curl -sSL -H "Authorization: token ${GH_TOKEN}" -o /tmp/verified/artifact.zip "$api"
           unzip -o /tmp/verified/artifact.zip -d /tmp/verified/ >/dev/null
@@ -214,6 +223,15 @@ jobs:
             echo "::error::Verified Standard APK is $actual, expected $SHERWOOD_STANDARD_APK_SHA256"
             exit 1
           fi
+          # The pinned bytes must carry the version this release is tagged for, so a
+          # stale artifact from an earlier version can never be published as this one.
+          badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging \
+            /tmp/verified/sherwood-standard.apk 2>/dev/null | head -1)"
+          case "$badging" in
+            *"versionName='${VERSION}'"*) ;;
+            *) echo "::error::Pinned APK is not versionName ${VERSION}: $badging"; exit 1 ;;
+          esac
+          echo "Pinned Standard APK metadata OK: $badging"
           cp /tmp/verified/sherwood-standard.apk \
             "release-artifacts/Sherwood-WTA-${VERSION}.apk"
           cp app/build/outputs/apk/gplay/release/app-gplay-release.apk \
