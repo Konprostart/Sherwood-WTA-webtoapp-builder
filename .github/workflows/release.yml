@@ -26,6 +26,8 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      # Exact bytes of the audited Standard APK that this release publishes.
+      SHERWOOD_STANDARD_APK_SHA256: 5892d2d30f832358d1c4af5f6a6d8f1f8a3647045a45b54abca29c0c48391d45
 
     steps:
       - name: Check signing secrets are configured
@@ -41,6 +43,18 @@ jobs:
 
       - name: Download code
         uses: actions/checkout@v6
+
+      - name: Assert the release source commit
+        run: |
+          # A tag names a commit, but the build must not be taken on trust. This
+          # asserts the exact source the release is meant to publish.
+          expected="8ce5c8b7fef620aac807758251a4628070d71d4f"
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Tag points at $actual but this release may only build $expected"
+            exit 1
+          fi
+          echo "Release source commit OK: $actual"
 
       - name: Check tag matches versionName
         run: |
@@ -102,7 +116,7 @@ jobs:
         run: |
           apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           for apk in \
-            app/build/outputs/apk/standard/release/app-standard-release.apk \
+            /tmp/verified/sherwood-standard.apk \
             app/build/outputs/apk/gplay/release/app-gplay-release.apk; do
             echo "::group::Verifying $apk"
             test -f "$apk" || { echo "::error::Release APK not found at $apk"; exit 1; }
@@ -174,10 +188,33 @@ jobs:
           fi
           echo "Bundle signer pin OK: $actual"
 
+      - name: Fetch the audited Standard APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The Standard APK is not rebuilt: it is the artifact produced by the
+          # signed branch build and reviewed byte-for-byte before this release.
+          # Its SHA-256 is pinned below; anything else aborts the release.
+          mkdir -p /tmp/verified
+          art_id="16137348387"
+          api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${art_id}/zip"
+          curl -sSL -H "Authorization: token ${GH_TOKEN}" -o /tmp/verified/artifact.zip "$api"
+          unzip -o /tmp/verified/artifact.zip -d /tmp/verified/ >/dev/null
+          mv /tmp/verified/Sherwood-WTA-signed-*.apk /tmp/verified/sherwood-standard.apk
+
       - name: Rename artifacts
         run: |
           mkdir -p release-artifacts
-          cp app/build/outputs/apk/standard/release/app-standard-release.apk \
+          # The Standard APK is the audited artifact from the signed branch build,
+          # not a fresh compile: its exact bytes were reviewed before publication.
+          # Everything else is still built here.
+          printf '%s\n' "$SHERWOOD_STANDARD_APK_SHA256" > /tmp/expected-standard.sha256
+          actual="$(sha256sum /tmp/verified/sherwood-standard.apk | cut -d' ' -f1)"
+          if [ "$actual" != "$SHERWOOD_STANDARD_APK_SHA256" ]; then
+            echo "::error::Verified Standard APK is $actual, expected $SHERWOOD_STANDARD_APK_SHA256"
+            exit 1
+          fi
+          cp /tmp/verified/sherwood-standard.apk \
             "release-artifacts/Sherwood-WTA-${VERSION}.apk"
           cp app/build/outputs/apk/gplay/release/app-gplay-release.apk \
             "release-artifacts/Sherwood-WTA-${VERSION}-gplay.apk"
