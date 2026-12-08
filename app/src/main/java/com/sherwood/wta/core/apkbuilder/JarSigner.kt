@@ -37,6 +37,13 @@ class JarSigner(private val context: Context) {
         private const val VALIDITY_YEARS = 20L
 
         private const val DEFAULT_PKCS12_FILE = "webtoapp_keystore.p12"
+
+        /**
+         * Returned by [getOrCreateKeystorePassword] when a stored keystore cannot be
+         * opened. It is a sentinel, never a password; callers must stop rather than
+         * create a replacement identity. Compared by identity, never by content.
+         */
+        private val KEYSTORE_UNREADABLE = CharArray(0)
         private const val CUSTOM_PKCS12_FILE = "custom_keystore.p12"
 
         private const val CUSTOM_PASSWORD_FILE = "custom_keystore_password.txt"
@@ -276,6 +283,14 @@ class JarSigner(private val context: Context) {
             return
         }
 
+        // A stored PKCS12 identity that could not be opened must not be bypassed by falling
+        // through to the Android KeyStore: that would sign this build with a different
+        // certificate than the one users already have installed.
+        if (initError != null) {
+            AppLogger.e(TAG, "Signing identity unusable; not falling back to another identity")
+            return
+        }
+
         if (tryLoadFromAndroidKeyStore()) {
             AppLogger.d(TAG, "Successfully loaded key from Android KeyStore")
             currentSignerType = SignerType.ANDROID_KEYSTORE
@@ -406,6 +421,7 @@ class JarSigner(private val context: Context) {
     private fun tryLoadOrCreateAutoPkcs12(): Boolean {
         val keyStoreFile = File(context.filesDir, DEFAULT_PKCS12_FILE)
         val keyStorePassword = getOrCreateKeystorePassword()
+        if (keyStorePassword === KEYSTORE_UNREADABLE) return false
 
         return try {
             val keyStore = KeyStore.getInstance("PKCS12")
@@ -423,17 +439,28 @@ class JarSigner(private val context: Context) {
                     val cert = certificate!!
                     val now = Date()
                     if (cert.notAfter.before(now)) {
-                        AppLogger.w(TAG, "Certificate expired or invalid (notAfter=${cert.notAfter}), regenerating...")
-                        keyStoreFile.delete()
+                        // An expired stored identity is still an identity. Replacing it here
+                        // would change the signing certificate users update over, so report
+                        // it and leave the keystore exactly as it is.
+                        AppLogger.e(
+                            TAG,
+                            "Stored signing certificate expired at ${cert.notAfter}; " +
+                                "keeping it and refusing to mint a replacement identity"
+                        )
                         privateKey = null
                         certificate = null
-                    } else {
-                        AppLogger.d(TAG, "Loaded auto-generated PKCS12 successfully, valid until ${cert.notAfter}")
-                        return true
+                        return false
                     }
+                    AppLogger.d(TAG, "Loaded auto-generated PKCS12 successfully, valid until ${cert.notAfter}")
+                    return true
                 }
             }
 
+            // Only reached when no keystore exists on disk: a genuine first-time identity.
+            if (keyStoreFile.exists()) {
+                AppLogger.e(TAG, "Existing keystore could not be read; not replacing it")
+                return false
+            }
             createNewPkcs12(keyStoreFile, keyStorePassword, FALLBACK_KEY_ALIAS)
             true
         } catch (e: Exception) {
@@ -442,6 +469,16 @@ class JarSigner(private val context: Context) {
         }
     }
 
+    /**
+     * Returns the password for [DEFAULT_PKCS12_FILE], creating one only when there is no
+     * existing keystore to protect.
+     *
+     * The keystore and its password are one signing identity. Once a keystore exists, a
+     * password that cannot open it means the identity is damaged or is in an older format.
+     * Generating a fresh password there would silently re-wrap the file under a value
+     * nobody recorded, so the next build would sign with an identity users cannot update
+     * over. An existing keystore that cannot be opened therefore fails loudly.
+     */
     private fun getOrCreateKeystorePassword(): CharArray {
         val passwordFile = File(context.filesDir, ".ks_credential")
 
@@ -461,20 +498,34 @@ class JarSigner(private val context: Context) {
         val random = SecureRandom()
 
         if (keyStoreFile.exists()) {
+            // The only branch that must never fall through to generating a password:
+            // there is already an identity on disk and replacing it breaks app upgrades.
+            val ks = KeyStore.getInstance("PKCS12")
             try {
-                val ks = KeyStore.getInstance("PKCS12")
                 FileInputStream(keyStoreFile).use { fis -> ks.load(fis, legacyPassword.toCharArray()) }
-
-                val rotated = CharArray(32) { chars[random.nextInt(chars.length)] }
-                FileOutputStream(keyStoreFile).use { fos -> ks.store(fos, rotated) }
-                passwordFile.writeText(String(rotated))
-                AppLogger.d(TAG, "Legacy keystore re-encrypted under a randomized password")
-                return rotated
-            } catch (_: Exception) {
-
+            } catch (e: Exception) {
+                // The established failure channel: initError is reported by sign() with the
+                // detail, so an unopenable identity stops the build instead of being replaced.
+                initError = "Existing signing keystore cannot be opened; refusing to generate " +
+                    "a new password because that would replace the signing identity"
+                AppLogger.e(
+                    TAG,
+                    "Keystore ${keyStoreFile.absolutePath} could not be opened with the stored " +
+                        "or legacy password; keeping it and refusing to mint a new identity",
+                    e
+                )
+                return KEYSTORE_UNREADABLE
             }
+
+            val rotated = CharArray(32) { chars[random.nextInt(chars.length)] }
+            FileOutputStream(keyStoreFile).use { fos -> ks.store(fos, rotated) }
+            passwordFile.writeText(String(rotated))
+            AppLogger.d(TAG, "Legacy keystore re-encrypted under a randomized password")
+            return rotated
         }
 
+        // Nothing on disk yet, so this is a genuine first-time identity and a new password
+        // cannot displace an existing one.
         val password = CharArray(32) { chars[random.nextInt(chars.length)] }
 
         try {
@@ -1107,8 +1158,8 @@ class JarSigner(private val context: Context) {
             if (key == null || cert == null) {
                 AppLogger.e(TAG, "Key or certificate is empty, retrying initialisation...")
 
-                File(context.filesDir, DEFAULT_PKCS12_FILE).delete()
-                File(context.filesDir, ".ks_credential").delete()
+                // Retry only: the stored keystore is the user's signing identity and is
+                // never deleted or replaced as part of recovering from a failed load.
                 initializeKey()
                 if (privateKey == null || certificate == null) {
                     val errorDetail = initError ?: "key=${privateKey != null}, cert=${certificate != null}"
@@ -1257,10 +1308,12 @@ class JarSigner(private val context: Context) {
                         causeChain.contains("certificate", ignoreCase = true))) {
                     // Only ever regenerate the host's own key — an externally supplied
                     // identity is the caller's responsibility and must never be reset here.
-                    AppLogger.d(TAG, "Possible key issue detected, regenerating...")
-                    File(context.filesDir, DEFAULT_PKCS12_FILE).delete()
-                    File(context.filesDir, ".ks_credential").delete()
-                    initializeKey()
+                    // The stored keystore is not deleted: a signing identity that cannot be
+                    // reproduced must never be replaced without the user asking for it.
+                    AppLogger.w(
+                        TAG,
+                        "Key-related signing failure; keeping the stored signing identity intact"
+                    )
                 }
             }
         }
