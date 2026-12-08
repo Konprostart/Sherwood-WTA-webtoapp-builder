@@ -56,6 +56,18 @@ jobs:
             "cmake;3.22.1" \
             "ndk;28.2.13676358"
 
+      # Robolectric downloads its android-all runtime jars at test time (Maven), outside
+      # Gradle's cache. Without this, any Maven hiccup fails unrelated tests: run 48157509860
+      # lost 35 tests across ActivationExpiryTest, ActivationRelaunchTest,
+      # DeviceIdGeneratorTest and RemoteActivationVerifierTest to MavenArtifactFetcher.
+      - name: Cache Robolectric runtime jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
+
       - name: Run checks
         run: |
           ./gradlew --no-daemon --no-configuration-cache \
@@ -79,25 +91,39 @@ jobs:
             :app:processStandardReleaseManifest \
             :shell:processReleaseManifest
 
-      # Lint has never run in this repository, so the first run is a baseline measurement.
-      # It uploads its report and does not fail the build yet; abortOnError stays false
-      # until the findings are classified. See app/build.gradle.kts.
-      - name: Android lint (baseline report)
+      # Lint has never run in this repository: no CI task invoked it and abortOnError was
+      # false in both modules. This run measures the backlog. Lint writes the baseline file
+      # itself via --baseline; nothing here hand-writes or filters findings.
+      - name: Android lint (measure baseline)
         run: |
           ./gradlew --no-daemon --no-configuration-cache \
             -Dkotlin.compiler.execution.strategy=in-process \
             -PskipShellTemplateSync=true \
             :app:lintStandardDebug || true
 
+      # Ask AGP to regenerate the report set after the task, then hand the exact
+      # lint-baseline.xml back so it can be committed and used by the blocking gate.
+      - name: Collect lint baseline and reports
+        if: always()
+        run: |
+          mkdir -p lint-out
+          cp -f app/build/reports/lint-results*.html lint-out/ 2>/dev/null || true
+          cp -f app/build/reports/lint-results*.xml  lint-out/ 2>/dev/null || true
+          cp -f app/build/reports/lint-results*.txt  lint-out/ 2>/dev/null || true
+          if [ -f app/lint-baseline.xml ]; then
+            cp -f app/lint-baseline.xml lint-out/lint-baseline.xml
+            echo "baseline lines: $(wc -l < app/lint-baseline.xml)"
+          else
+            echo "lint did not write app/lint-baseline.xml"
+          fi
+          ls -l lint-out || true
+
       - name: Upload lint report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lint-report-${{ github.run_number }}
-          path: |
-            app/build/reports/lint-results*.html
-            app/build/reports/lint-results*.xml
-            app/build/reports/lint-results*.txt
+          path: lint-out/
           if-no-files-found: warn
           retention-days: 14
 

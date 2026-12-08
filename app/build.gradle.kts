@@ -230,10 +230,28 @@ android {
         disable += "ExpiringTargetSdkVersion"
         disable += "OldTargetApi"
 
-        // Report only, for now: the project has never run lint, so the first run is a
-        // one-time baseline measurement rather than a gate.
+        // Lint is a release-quality gate that previously ran nowhere and could not fail
+        // anything. This run measures the existing backlog into lint-baseline.xml, written by
+        // lint itself, so the blocking gate that follows applies to NEW violations. The
+        // report set is always written so nothing is hidden.
         abortOnError = false
         checkReleaseBuilds = false
+        baseline = file("lint-baseline.xml")
+
+        // Correctness rules that make a build unreliable enough to block on.
+        error += listOf(
+            "NewApi",                 // calling an API above minSdk without a version guard
+            "MissingPermission",      // a guarded API invoked without its permission
+            "WrongConstant",          // invalid enum/flag constants
+            "StringFormatInvalid",    // a format string and its arguments disagree
+            "ResourceType",           // a resource id used at the wrong type
+            "Registered",             // component declared that cannot exist
+            "DuplicateId",            // conflicting view ids in one layout tree
+            "RecyclerView",           // broken RecyclerView wiring
+            "Instantiatable",         // exported component that cannot be constructed
+            "MissingSuperCall",       // lifecycle method that never calls super
+            "ParcelCreator"           // parcelable missing its CREATOR
+        )
 
         // Always write the report so the findings can be downloaded and classified.
         xmlReport = true
