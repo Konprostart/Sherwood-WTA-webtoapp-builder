@@ -426,6 +426,8 @@ class ApkBuilder(private val context: Context) {
         var currentStage = BuildStage.PREPARE
         var currentPackageName: String? = null
         var currentUnsignedApkPath: String? = null
+        /** Final published artifact path, for cleanup of the publish staging sibling. */
+        var currentPublishedPath: String? = null
         var currentSignedApkPath: String? = null
         // Set right before the signer touches the output file. Until then a failed build
         // must not delete `<name>_v<version>.APK`, which may still be the previous, fully
@@ -567,13 +569,22 @@ class ApkBuilder(private val context: Context) {
 
             val unsignedApk = File(workDir, "${packageName}_unsigned.apk")
             val signedApk = File(outputDir, "${sanitizeFileName(webApp.name)}_v${config.versionName}.APK")
+            // Signing writes to a staging file inside the work dir, never to the visible
+            // output folder. A truncated or unsigned intermediate would otherwise be listed
+            // by getBuiltApks() as installable while the build is still running or after it
+            // has failed. The staged file is published only once it has been verified.
+            val stagedApk = File(workDir, "${packageName}_signed_staged.apk")
             currentUnsignedApkPath = unsignedApk.absolutePath
-            currentSignedApkPath = signedApk.absolutePath
+            currentSignedApkPath = stagedApk.absolutePath
+            currentPublishedPath = signedApk.absolutePath
             logger.logKeyValue("unsignedApkPath", unsignedApk.absolutePath)
             logger.logKeyValue("signedApkPath", signedApk.absolutePath)
 
             unsignedApk.delete()
-            signedApk.delete()
+            // The previously published APK is deliberately NOT deleted here. Signing now
+            // stages into the work dir and the artifact is only replaced after the new
+            // output verifies, so a failed or cancelled build keeps the last good APK
+            // rather than leaving the user with nothing.
 
             val prepStartTime = System.currentTimeMillis()
             currentStage = BuildStage.RESOURCE_PREP
@@ -925,6 +936,19 @@ class ApkBuilder(private val context: Context) {
             // under per-site prefixes; without their bytes in the key, editing
             // a source gallery would keep serving a stale cached APK.
             val mwSiteMedia = resolveMultiWebSiteMediaInputs(webApp)
+            if (mwSiteMedia.hasFailures) {
+                // The export would silently ship without the gallery or media its user
+                // configured. Stop instead of producing an APK that looks successful.
+                return@withContext failBuild(
+                    stage = BuildStage.PREPARE,
+                    cause = BuildFailureCause.MISSING_REQUIRED_INPUT,
+                    message = mwSiteMedia.failures.joinToString("; "),
+                    details = mapOf(
+                        "embeddedSites" to (webApp.multiWebConfig?.sites?.count { it.enabled } ?: 0),
+                        "unreadableSources" to mwSiteMedia.failures.size
+                    )
+                )
+            }
             val incrementalPlan = buildCache.plan(
                 webApp = webApp,
                 packageName = packageName,
@@ -1267,7 +1291,7 @@ class ApkBuilder(private val context: Context) {
             signedOutputStarted = true
             try {
                 signer.sign(
-                    unsignedApk, signedApk,
+                    unsignedApk, stagedApk,
                     targetSdk = config.targetSdkOverride ?: GeneratedSdkLevels.TEMPLATE_TARGET_SDK,
                     minSdk = config.minSdkOverride ?: GeneratedSdkLevels.TEMPLATE_MIN_SDK,
                     identity = perAppIdentity?.toSigningIdentity()
@@ -1286,8 +1310,8 @@ class ApkBuilder(private val context: Context) {
                 )
             }
 
-            if (!signedApk.exists() || signedApk.length() == 0L) {
-                if (signedApk.exists()) signedApk.delete()
+            if (!stagedApk.exists() || stagedApk.length() == 0L) {
+                if (stagedApk.exists()) stagedApk.delete()
                 return@withContext failBuild(
                     stage = BuildStage.SIGN,
                     cause = BuildFailureCause.SIGNED_OUTPUT_INVALID,
@@ -1307,10 +1331,84 @@ class ApkBuilder(private val context: Context) {
             currentStage = BuildStage.VERIFY
             logger.section("Verify APK")
 
-            val parseResult = debugApkStructure(signedApk)
+            val parseResult = debugApkStructure(stagedApk)
             logger.logKeyValue("apkPreParseResult", parseResult)
             if (!parseResult) {
-                logger.warn("APK pre-parse failed, may not be installable")
+                // A staged APK the platform cannot parse is not installable. Publishing it
+                // would replace a working artifact with a broken one and list it as ready.
+                return@withContext failBuild(
+                    stage = BuildStage.VERIFY,
+                    cause = BuildFailureCause.SIGNED_OUTPUT_INVALID,
+                    message = "Built APK could not be parsed as a package; it was not published",
+                    details = mapOf(
+                        "stagedApk" to stagedApk.absolutePath,
+                        "sizeBytes" to stagedApk.length()
+                    )
+                )
+            }
+
+            coroutineContext.ensureActive()
+
+            // Publish: the verified staged file replaces the artifact under its real name.
+            // Copy into a sibling temp name first, so the published path is only ever
+            // replaced by a complete file: a crash mid-copy cannot truncate the artifact
+            // under its real name or expose a partial APK as installable.
+            val publishingApk = File(outputDir, "${signedApk.name}.part")
+            val publishedBytes = try {
+                publishingApk.delete()
+                stagedApk.inputStream().use { input ->
+                    publishingApk.outputStream().use { output -> input.copyTo(output) }
+                }
+                publishingApk.length()
+            } catch (e: Exception) {
+                publishingApk.delete()
+                return@withContext failBuild(
+                    stage = BuildStage.VERIFY,
+                    cause = BuildFailureCause.SIGNED_OUTPUT_INVALID,
+                    message = "Failed to publish the built APK: ${e.message ?: "Unknown error"}",
+                    throwable = e,
+                    details = mapOf(
+                        "stagedApk" to stagedApk.absolutePath,
+                        "signedApk" to signedApk.absolutePath
+                    )
+                )
+            }
+            if (publishedBytes != stagedApk.length()) {
+                publishingApk.delete()
+                return@withContext failBuild(
+                    stage = BuildStage.VERIFY,
+                    cause = BuildFailureCause.SIGNED_OUTPUT_INVALID,
+                    message = "Published APK size does not match the verified build output",
+                    details = mapOf(
+                        "stagedBytes" to stagedApk.length(),
+                        "publishedBytes" to publishedBytes
+                    )
+                )
+            }
+            if (signedApk.exists() && !signedApk.delete()) {
+                publishingApk.delete()
+                return@withContext failBuild(
+                    stage = BuildStage.VERIFY,
+                    cause = BuildFailureCause.SIGNED_OUTPUT_INVALID,
+                    message = "Could not replace the existing APK at its published path",
+                    details = mapOf("signedApk" to signedApk.absolutePath)
+                )
+            }
+            if (!publishingApk.renameTo(signedApk)) {
+                publishingApk.delete()
+                return@withContext failBuild(
+                    stage = BuildStage.VERIFY,
+                    cause = BuildFailureCause.SIGNED_OUTPUT_INVALID,
+                    message = "Could not move the verified APK into place",
+                    details = mapOf(
+                        "staged" to publishingApk.absolutePath,
+                        "target" to signedApk.absolutePath
+                    )
+                )
+            }
+            if (!stagedApk.delete()) {
+                AppLogger.w("ApkBuilder", "Staged APK could not be removed: ${stagedApk.absolutePath}")
+                logger.warn("Staged build output could not be cleaned up")
             }
 
             onProgress(90, "Analyzing & cleaning up...")
@@ -1416,14 +1514,36 @@ class ApkBuilder(private val context: Context) {
             // every exit path (failBuild returns inside try leave it behind otherwise) and
             // clear the work-dir pointer. The cached template copy and aligned-ELF outputs
             // stay for the next build of the same package.
-            try { currentUnsignedApkPath?.let { File(it).delete() } } catch (_: Exception) {}
-            // A cancelled or failed signing run leaves a truncated APK in the visible
-            // output folder. Delete it, but only once the signer has touched the path: a
-            // failure before signing must leave the previous good artifact alone.
-            if (!buildSucceeded && signedOutputStarted) {
-                try { currentSignedApkPath?.let { File(it).delete() } } catch (_: Exception) {}
+            deleteQuietly(currentUnsignedApkPath)
+            // The staged output only exists once the signer has touched it, and it lives in
+            // the work dir, never in the visible output folder, so a failed or cancelled
+            // build can no longer leave a truncated, installable-looking APK behind.
+            if (!buildSucceeded) {
+                deleteQuietly(currentSignedApkPath)
+            }
+            // A leftover publish staging file would sit next to the real artifact.
+            currentPublishedPath?.let { published ->
+                val part = File(File(published).parentFile, "${File(published).name}.part")
+                if (part.exists()) deleteQuietly(part.absolutePath)
             }
             activeWorkDir = null
+        }
+    }
+
+    /**
+     * Deletes an intermediate build file and reports a failure to remove it. Leftovers are
+     * logged rather than swallowed: a file that cannot be deleted can otherwise be listed or
+     * re-used later, and nobody would know why.
+     */
+    private fun deleteQuietly(path: String?) {
+        if (path == null) return
+        try {
+            val file = File(path)
+            if (file.exists() && !file.delete()) {
+                AppLogger.w("ApkBuilder", "Could not delete build intermediate: $path")
+            }
+        } catch (e: Exception) {
+            AppLogger.w("ApkBuilder", "Could not delete build intermediate: $path", e)
         }
     }
 
@@ -4087,7 +4207,14 @@ builtins.__import__ = _w2a_import
     fun installApk(apkFile: File): Boolean = ApkInstaller.install(context, apkFile)
 
     fun getBuiltApks(): List<File> {
-        return outputDir.listFiles()?.filter { it.extension == "apk" } ?: emptyList()
+        // Only completed artifacts are installable. A half-written publish staging file
+        // (.part, which also ends in "apk") and a zero-byte leftover are excluded so the
+        // list never offers something the installer would reject.
+        return outputDir.listFiles()
+            ?.filter { it.isFile && it.extension == "apk" }
+            ?.filter { !it.name.endsWith(".APK.part", ignoreCase = true) && !it.name.endsWith(".apk.part", ignoreCase = true) }
+            ?.filter { it.length() > 0L }
+            ?: emptyList()
     }
 
     fun deleteApk(apkFile: File): Boolean {
@@ -5049,27 +5176,46 @@ private fun WebApp.buildMultiWebBlock(context: android.content.Context?, package
  */
 internal data class MultiWebSiteMediaInputs(
     val galleryItems: Map<String, List<com.sherwood.wta.data.model.GalleryItem>> = emptyMap(),
-    val mediaPaths: Map<String, String> = emptyMap()
-)
+    val mediaPaths: Map<String, String> = emptyMap(),
+    /** One entry per embedded site whose source app could not be read. Empty on success. */
+    val failures: List<String> = emptyList()
+) {
+    val hasFailures: Boolean get() = failures.isNotEmpty()
+}
 
+/**
+ * Media inputs embedded into a Multi-Web export.
+ *
+ * [failures] holds one message per enabled site whose source app could NOT be read. That is
+ * different from a site that legitimately embeds nothing: a gallery source with no items, an
+ * image/video source pointing at a URL, and a source that no longer exists are all normal
+ * absences and are not reported. A read that throws is a failed build input, and the caller
+ * must not report the export as successful while that content is silently missing.
+ */
 internal fun resolveMultiWebSiteMediaInputs(webApp: WebApp): MultiWebSiteMediaInputs {
     if (webApp.appType != com.sherwood.wta.data.model.AppType.MULTI_WEB) return MultiWebSiteMediaInputs()
     val sites = webApp.multiWebConfig?.sites.orEmpty().filter { it.enabled && it.sourceAppId > 0 }
     if (sites.isEmpty()) return MultiWebSiteMediaInputs()
+    val failures = mutableListOf<String>()
     val repo = try {
         org.koin.java.KoinJavaComponent.get<com.sherwood.wta.data.repository.WebAppRepository>(
             com.sherwood.wta.data.repository.WebAppRepository::class.java
         )
-    } catch (_: Exception) {
-        return MultiWebSiteMediaInputs()
+    } catch (e: Exception) {
+        // Every enabled site needs the repository; without it none of them can be embedded.
+        AppLogger.e("ApkBuilder", "Multi-web media lookup has no repository", e)
+        failures += "Source apps for ${sites.size} embedded site(s) could not be read"
+        return MultiWebSiteMediaInputs(failures = failures)
     }
     val gallery = mutableMapOf<String, List<com.sherwood.wta.data.model.GalleryItem>>()
     val media = mutableMapOf<String, String>()
     for (site in sites) {
         val source = try {
             kotlinx.coroutines.runBlocking { repo.getWebApp(site.sourceAppId) }
-        } catch (_: Exception) {
-            null
+        } catch (e: Exception) {
+            AppLogger.e("ApkBuilder", "Embedded site \"${site.name}\" source could not be read", e)
+            failures += "Embedded site \"${site.name}\" source could not be read"
+            continue
         } ?: continue
         when (source.appType) {
             com.sherwood.wta.data.model.AppType.GALLERY -> {
@@ -5093,7 +5239,7 @@ internal fun resolveMultiWebSiteMediaInputs(webApp: WebApp): MultiWebSiteMediaIn
             else -> {}
         }
     }
-    return MultiWebSiteMediaInputs(gallery, media)
+    return MultiWebSiteMediaInputs(gallery, media, failures)
 }
 
 internal fun resolveMultiWebSiteSource(
@@ -5483,6 +5629,8 @@ enum class BuildStage(val label: String) {
 enum class BuildFailureCause {
     TEMPLATE_UNAVAILABLE,
     INPUT_PRECHECK_FAILED,
+    /** A configured export input (embedded gallery/media source) could not be read. */
+    MISSING_REQUIRED_INPUT,
     UNSIGNED_OUTPUT_INVALID,
     ARTIFACT_VERIFICATION_FAILED,
     SIGNING_EXCEPTION,
