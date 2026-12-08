@@ -99,7 +99,8 @@ jobs:
           ./gradlew --no-daemon --no-configuration-cache \
             -Dkotlin.compiler.execution.strategy=in-process \
             -PskipShellTemplateSync=true \
-            :app:lintStandardDebug || true
+            -PallowDebugSignedRelease=true \
+            :app:lintStandardDebug
 
       # Ask AGP to regenerate the report set after the task, then hand the exact
       # lint-baseline.xml back so it can be committed and used by the blocking gate.
