@@ -28,8 +28,8 @@ jobs:
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       # Pinned by the audited build artifact for THIS release. Both must be set
       # before the tag is created; the fetch step refuses to publish otherwise.
-      SHERWOOD_STANDARD_APK_ARTIFACT_ID: ""
-      SHERWOOD_STANDARD_APK_SHA256: ""
+      SHERWOOD_STANDARD_APK_ARTIFACT_ID: "16144929701"
+      SHERWOOD_STANDARD_APK_SHA256: ab32cf1425dda2d346b25858c2a06585ad02d30eb8a43afa41a2961fcc7430ff
 
     steps:
       - name: Check signing secrets are configured
@@ -50,7 +50,7 @@ jobs:
         run: |
           # A tag names a commit, but the build must not be taken on trust. This
           # asserts the exact source the release is meant to publish.
-          expected="8ce5c8b7fef620aac807758251a4628070d71d4f"
+          expected="8259a0702dd48fd5c2c75d22561510039bfb4847"
           actual="$(git rev-parse HEAD)"
           if [ "$actual" != "$expected" ]; then
             echo "::error::Tag points at $actual but this release may only build $expected"
