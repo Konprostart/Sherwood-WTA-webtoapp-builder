@@ -1,0 +1,156 @@
+name: Signed branch build
+
+# Builds a production-signed Standard release APK for ONE pinned commit, verifies
+# the signer against the production certificate, and keeps the APK as an artifact.
+# No tag, Release, deployment or push is ever created.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signed-branch-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  signed-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # No signing secrets at job level. The encoded keystore is scoped to the decode
+    # step; the three credentials are scoped to the Gradle step; the keystore path
+    # travels between them through GITHUB_ENV.
+    env:
+      APPROVED_SHA: 8ce5c8b7fef620aac807758251a4628070d71d4f
+      VERIFIER_SHA256: d5537c1c55e8ced7c6795a928eff12f2b3faa0986371ebadba14b51541568619
+
+    steps:
+      - name: Download approved commit
+        uses: actions/checkout@v6
+        with:
+          # A full 40-character SHA in ref checks out exactly that commit.
+          ref: ${{ env.APPROVED_SHA }}
+          persist-credentials: false
+
+      - name: Verify checked-out commit
+        run: |
+          actual="$(git rev-parse HEAD)"
+          echo "CHECKED_OUT_SHA=$actual" >> "$GITHUB_ENV"
+          if [ "$actual" != "$APPROVED_SHA" ]; then
+            echo "::error::Checked out $actual but this workflow may only build $APPROVED_SHA"
+            exit 1
+          fi
+
+      - name: Verify signer verification script
+        run: |
+          actual="$(sha256sum .github/scripts/check-signer-pin.sh | cut -d' ' -f1)"
+          if [ "$actual" != "$VERIFIER_SHA256" ]; then
+            echo "::error::check-signer-pin.sh has changed since it was reviewed"
+            exit 1
+          fi
+
+      - name: Prepare Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Prepare Android tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
+      - name: Prepare Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Install needed tools
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "cmake;3.22.1" \
+            "ndk;28.2.13676358"
+
+      - name: Decode release keystore
+        env:
+          # The only step that ever holds the encoded keystore. Gradle never reads it.
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          # Non-printing validation: presence only, no value or trace output.
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::Repository secret ANDROID_KEYSTORE_BASE64 is not set"
+            exit 1
+          fi
+          keystore_path="${RUNNER_TEMP}/wta-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore_path"
+          chmod 600 "$keystore_path"
+          # A path, never key material. Inherited by later steps through the runner
+          # environment, so no ${{ env.* }} mapping is needed or correct here.
+          echo "ANDROID_KEYSTORE_PATH=$keystore_path" >> "$GITHUB_ENV"
+
+      - name: Build signed Standard release APK
+        env:
+          # Read directly by System.getenv during Gradle configuration
+          # (app/build.gradle.kts:50-54), which runs inside this step.
+          # ANDROID_KEYSTORE_PATH is inherited from GITHUB_ENV and deliberately not
+          # re-declared: ${{ env.* }} cannot see runner-inherited variables.
+          # allowDebugSignedRelease is NOT passed: app/build.gradle.kts:174 would then
+          # silently fall back to the debug key.
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "${ANDROID_KEYSTORE_PATH:-}" ] || [ ! -f "$ANDROID_KEYSTORE_PATH" ]; then
+            echo "::error::Keystore was not decoded into ANDROID_KEYSTORE_PATH"
+            exit 1
+          fi
+          ./gradlew --no-daemon --no-configuration-cache \
+            -Dkotlin.compiler.execution.strategy=in-process \
+            :app:assembleStandardRelease
+
+      - name: Verify signer certificate pin
+        env:
+          # Production release certificate, the same pin release.yml enforces.
+          EXPECTED_CERT_SHA256: dcd6d5cb782c206134ca46e8abde35952800f422096dd353ab5dc66e42e65c25
+        run: |
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          apk="app/build/outputs/apk/standard/release/app-standard-release.apk"
+          test -f "$apk" || { echo "::error::Release APK not found at $apk"; exit 1; }
+          "$apksigner" verify --verbose --print-certs "$apk"
+          bash .github/scripts/check-signer-pin.sh "$apksigner" "$apk" "$EXPECTED_CERT_SHA256"
+
+      - name: Remove keystore from runner
+        if: always()
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
+            rm -f "$ANDROID_KEYSTORE_PATH"
+          fi
+
+      - name: Read APK identity
+        run: |
+          apk="app/build/outputs/apk/standard/release/app-standard-release.apk"
+          name="Sherwood-WTA-signed-${CHECKED_OUT_SHA:0:8}-${GITHUB_RUN_NUMBER}.apk"
+          cp "$apk" "$name"
+          {
+            echo "### Signed Standard APK"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Checked-out commit | \`$CHECKED_OUT_SHA\` |"
+            echo "| APK | \`$name\` |"
+            echo "| Size | $(du -h "$apk" | cut -f1) |"
+            echo "| APK SHA-256 | \`$(sha256sum "$apk" | cut -d' ' -f1)\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "SIGNED_APK_PATH=$name" >> "$GITHUB_ENV"
+
+      - name: Upload signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-standard-release-${{ github.run_number }}
+          path: Sherwood-WTA-signed-*.apk
+          if-no-files-found: error
+          retention-days: 30
