@@ -532,7 +532,7 @@ class JarSigner(private val context: Context) {
             // The entry password must equal the store password that just opened the file;
             // a keystore whose key uses a different password cannot be migrated without it.
             val entryKey = try {
-                ks.getKey(alias, legacyPassword) as? PrivateKey
+                ks.getKey(alias, legacyPassword.toCharArray()) as? PrivateKey
             } catch (e: Exception) {
                 AppLogger.e(TAG, "Key entry $alias is protected by another password", e)
                 null
