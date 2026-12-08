@@ -31,7 +31,7 @@ jobs:
     # step; the three credentials are scoped to the Gradle step; the keystore path
     # travels between them through GITHUB_ENV.
     env:
-      APPROVED_SHA: 8ce5c8b7fef620aac807758251a4628070d71d4f
+      APPROVED_SHA: 8259a0702dd48fd5c2c75d22561510039bfb4847
       VERIFIER_SHA256: d5537c1c55e8ced7c6795a928eff12f2b3faa0986371ebadba14b51541568619
 
     steps:
