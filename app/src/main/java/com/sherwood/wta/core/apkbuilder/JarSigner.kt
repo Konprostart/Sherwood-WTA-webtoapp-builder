@@ -517,8 +517,73 @@ class JarSigner(private val context: Context) {
                 return KEYSTORE_UNREADABLE
             }
 
+            // The store password alone is not the identity: the private-key entry carries its
+            // own password, and createNewPkcs12 sets both to the same value. Re-storing with
+            // only a new store password left the entry protected by the old one, so every
+            // later getKey with the recorded password failed. Re-enter the SAME key and
+            // certificate under the rotated password so the two stay in step.
+            val alias = ks.aliases().toList().firstOrNull { ks.isKeyEntry(it) }
+            if (alias == null) {
+                initError = "Existing signing keystore has no private-key entry; " +
+                    "refusing to migrate because that would replace the signing identity"
+                AppLogger.e(TAG, "Keystore ${keyStoreFile.absolutePath} holds no key entry")
+                return KEYSTORE_UNREADABLE
+            }
+            // The entry password must equal the store password that just opened the file;
+            // a keystore whose key uses a different password cannot be migrated without it.
+            val entryKey = try {
+                ks.getKey(alias, legacyPassword) as? PrivateKey
+            } catch (e: Exception) {
+                AppLogger.e(TAG, "Key entry $alias is protected by another password", e)
+                null
+            }
+            val entryCert = ks.getCertificate(alias)
+            if (entryKey == null || entryCert == null) {
+                initError = "Existing signing keystore entry cannot be read; " +
+                    "refusing to migrate because that would replace the signing identity"
+                AppLogger.e(TAG, "Keystore entry $alias could not be read for migration")
+                return KEYSTORE_UNREADABLE
+            }
+
             val rotated = CharArray(32) { chars[random.nextInt(chars.length)] }
-            FileOutputStream(keyStoreFile).use { fos -> ks.store(fos, rotated) }
+            ks.setKeyEntry(alias, entryKey, rotated, arrayOf(entryCert))
+
+            // Build and validate the migrated container in memory first. The original file is
+            // only replaced once the result proves it holds the same key and certificate under
+            // the new password, so a failed migration leaves the original untouched.
+            val migratedBytes = ByteArrayOutputStream().use { bout ->
+                ks.store(bout, rotated)
+                bout.toByteArray()
+            }
+            val verified = KeyStore.getInstance("PKCS12")
+            try {
+                verified.load(migratedBytes.inputStream(), rotated)
+            } catch (e: Exception) {
+                initError = "Migrated signing keystore could not be reopened; " +
+                    "refusing to replace the original"
+                AppLogger.e(TAG, "Post-migration verification failed for $alias", e)
+                return KEYSTORE_UNREADABLE
+            }
+            val verifiedKey = try {
+                verified.getKey(alias, rotated) as? PrivateKey
+            } catch (e: Exception) {
+                null
+            }
+            val verifiedCert = verified.getCertificate(alias) as? X509Certificate
+            // Compare public identity, not object identity: the certificate must encode to
+            // the same bytes and the key must encode to the same bytes as before migration.
+            val originalCert: X509Certificate = entryCert as X509Certificate
+            if (verifiedKey == null || verifiedCert == null ||
+                !verifiedCert.encoded.contentEquals(originalCert.encoded) ||
+                !verifiedKey.encoded.contentEquals(entryKey.encoded)
+            ) {
+                initError = "Migrated signing keystore does not preserve the original identity; " +
+                    "refusing to replace the original"
+                AppLogger.e(TAG, "Identity mismatch after migration for $alias")
+                return KEYSTORE_UNREADABLE
+            }
+
+            keyStoreFile.writeBytes(migratedBytes)
             passwordFile.writeText(String(rotated))
             AppLogger.d(TAG, "Legacy keystore re-encrypted under a randomized password")
             return rotated

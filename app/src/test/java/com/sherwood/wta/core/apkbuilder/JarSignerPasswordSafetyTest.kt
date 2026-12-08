@@ -152,13 +152,14 @@ class JarSignerPasswordSafetyTest {
         val recorded = passwordFile.readText()
         assertThat(recorded).isNotEmpty()
         assertThat(recorded).isNotEqualTo(String(legacyPassword()))
-        // The recorded password really opens the re-wrapped keystore and the file is a
-        // readable PKCS12 container with the expected alias. Recovery past that point
-        // depends on the key entry's own password, which re-wrapping the store does not
-        // change; that behaviour is pre-existing and out of scope for this regression.
+
+        // The migrated file must open with the recorded password and yield the key entry
+        // under that same password: store and key password have to move together.
         val ks = KeyStore.getInstance("PKCS12")
         keystoreFile.inputStream().use { ks.load(it, recorded.toCharArray()) }
         assertThat(ks.containsAlias("WebToAppFallback")).isTrue()
+        assertThat(ks.getKey("WebToAppFallback", recorded.toCharArray())).isNotNull()
+        assertThat(ks.getCertificate("WebToAppFallback")).isNotNull()
     }
 
     @Test
