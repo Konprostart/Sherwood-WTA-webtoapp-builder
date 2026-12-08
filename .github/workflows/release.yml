@@ -46,17 +46,22 @@ jobs:
       - name: Download code
         uses: actions/checkout@v6
 
-      - name: Assert the release source commit
+      - name: Assert the APK source commit is reachable from this tag
         run: |
-          # A tag names a commit, but the build must not be taken on trust. This
-          # asserts the exact source the release is meant to publish.
-          expected="8259a0702dd48fd5c2c75d22561510039bfb4847"
-          actual="$(git rev-parse HEAD)"
-          if [ "$actual" != "$expected" ]; then
-            echo "::error::Tag points at $actual but this release may only build $expected"
+          # The published Standard APK is a separate build artifact, so this tag
+          # must NOT be required to equal the commit that produced it. What is
+          # required is that the APK source commit is an ancestor of this tag:
+          # the release then provably ships code the tag contains.
+          apk_src="8259a0702dd48fd5c2c75d22561510039bfb4847"
+          if ! git cat-file -e "${apk_src}^{commit}" 2>/dev/null; then
+            echo "::error::APK source commit $apk_src is not present in this checkout"
             exit 1
           fi
-          echo "Release source commit OK: $actual"
+          if ! git merge-base --is-ancestor "$apk_src" HEAD; then
+            echo "::error::APK source commit $apk_src is not an ancestor of the tagged commit"
+            exit 1
+          fi
+          echo "APK source commit OK: $apk_src (ancestor of $(git rev-parse HEAD))"
 
       - name: Check tag matches versionName
         run: |
