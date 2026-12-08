@@ -1,16 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-only network policy.
+
+  The previous version trusted user-installed certificates in the base-config, so any
+  proxy, MDM profile or malware-installed CA could intercept every request in a debug
+  build. Debug is still a development build, but "debug" is not a licence to disable TLS
+  verification for the whole app.
+
+  User CAs are now trusted only for loopback, which is where an on-device inspection proxy
+  actually sits (mitmproxy/Charles on 127.0.0.1). Everything else in a debug build uses
+  the system trust anchors, exactly like release.
+
+  This file lives in src/debug and is merged into debug builds only; release builds never
+  see it.
+-->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="user" />
         </trust-anchors>
     </base-config>
+
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">localhost</domain>
         <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
         <trust-anchors>
             <certificates src="system" />
+            <!-- Only for a local inspection proxy; never for public hosts. -->
             <certificates src="user" />
         </trust-anchors>
     </domain-config>

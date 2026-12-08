@@ -3244,15 +3244,28 @@ class WebViewManager(
                     }
                 }
 
-                // Explicit opt-out (Special Settings): proceed past every certificate error
-                // for main-frame AND sub-resource loads — an expired-cert site must render
-                // fully, not just its HTML. This deliberately disables TLS MITM protection
-                // for the whole app; the Play policy checker flags it for Play-bound exports.
+                // Explicit opt-out (Special Settings). It renders the site itself rather
+                // than leaving the user on an error page, but it is bounded: only the
+                // main frame is let through, and only for the host the user asked to load.
+                // Sub-resources keep their own TLS guarantees, so a page whose certificate
+                // is broken cannot also pull in its scripts and images over an unverified
+                // connection. The setting is off by default and its description states the
+                // interception risk; the Play policy checker flags it for Play-bound exports.
                 if (config.errorPageConfig.ignoreSslErrors) {
+                    if (!isMainFrameSslError) {
+                        handler?.cancel()
+                        AppLogger.w(
+                            "WebViewManager",
+                            "Sub-resource SSL error denied even with ignoreSslErrors: $errorUrl " +
+                                "primaryError=${error?.primaryError}"
+                        )
+                        return
+                    }
                     AppLogger.w(
                         "WebViewManager",
-                        "Proceeding past SSL certificate error (ignoreSslErrors enabled): " +
-                            "$errorUrl primaryError=${error?.primaryError} mainFrame=$isMainFrameSslError"
+                        "Proceeding past SSL certificate error for the main frame " +
+                            "(ignoreSslErrors enabled): $errorUrl " +
+                            "primaryError=${error?.primaryError}"
                     )
                     handler?.proceed()
                     return
