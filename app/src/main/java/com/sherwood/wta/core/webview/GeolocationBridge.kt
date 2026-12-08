@@ -285,6 +285,13 @@ class GeolocationBridge(
         val fineGranted = ContextCompat.checkSelfPermission(
             appContext, Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
+        // requestLocationUpdates throws when the caller holds no location permission at
+        // all. A coarse-only grant is enough for the network and passive providers, so they
+        // must be gated on coarse rather than assumed available.
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            appContext, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!fineGranted && !coarseGranted) return emptyList()
         val providers = mutableListOf<String>()
         if (fineGranted && runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
             providers += LocationManager.GPS_PROVIDER

@@ -1,5 +1,6 @@
 package com.sherwood.wta.core.webview
 
+import android.os.Build
 import com.sherwood.wta.core.logging.AppLogger
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -292,7 +293,12 @@ object TlsMitmBridge {
             sendStatus(clientOut, 502, "Bad Gateway")
             safeClose(client); return
         }
-        val clientProtocol = try { mitmSocket.applicationProtocol } catch (_: Exception) { null }
+        // applicationProtocol is API 29+. On API 24–28 the call throws NoSuchMethodError,
+        // which is an Error and therefore not caught by `catch (_: Exception)`; the guard is
+        // what actually keeps this path safe on older devices.
+        val clientProtocol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try { mitmSocket.applicationProtocol } catch (_: Exception) { null }
+        } else null
 
         val upstreamSocket = try {
             TlsUpstreamConnector.connect(
@@ -346,12 +352,16 @@ object TlsMitmBridge {
         ) as SSLSocket
         sslSocket.useClientMode = false
 
-        try {
-            val params = sslSocket.sslParameters
-            params.applicationProtocols = alpn
-            params.endpointIdentificationAlgorithm = null
-            sslSocket.sslParameters = params
-        } catch (_: Exception) {
+        // ALPN selection is API 29+. Below that the socket negotiates without it, and the
+        // same NoSuchMethodError hazard applies, so the guard is required rather than tidy.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val params = sslSocket.sslParameters
+                params.applicationProtocols = alpn
+                params.endpointIdentificationAlgorithm = null
+                sslSocket.sslParameters = params
+            } catch (_: Exception) {
+            }
         }
 
         sslSocket.startHandshake()

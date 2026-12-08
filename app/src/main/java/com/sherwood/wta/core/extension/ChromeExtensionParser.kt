@@ -98,7 +98,7 @@ object ChromeExtensionParser {
                 val hasExtensionUi = popupPath.isNotBlank() || optionsPagePath.isNotBlank()
                 val hasBackgroundRuntime = backgroundScript.isNotBlank() || staticRuleResources.isNotEmpty()
 
-                    if (hasExtensionUi || hasBackgroundRuntime) {
+                if (hasExtensionUi || hasBackgroundRuntime) {
                     syntheticModules += ExtensionModule(
                         id = "${extensionId}_ui_0",
                         name = name,

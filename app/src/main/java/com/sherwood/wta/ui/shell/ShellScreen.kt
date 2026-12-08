@@ -80,8 +80,10 @@ fun ShellScreen(
     val adBlocker = SherwoodStudioApplication.adBlock
     // Arm before the browser view is composed. LaunchedEffect runs after that
     // view, so a hold started inside the effect would miss the first load.
-    remember {
+    // remember must not return Unit; the return value is what caches across recompositions.
+    remember(config.adBlockEnabled) {
         if (config.adBlockEnabled) adBlocker.holdRuleInstall()
+        config.adBlockEnabled
     }
 
     val appType = config.appType.trim().uppercase()

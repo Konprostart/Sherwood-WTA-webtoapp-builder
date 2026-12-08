@@ -128,6 +128,17 @@ class BrowserSurface private constructor(
 
     fun restoreState(inState: Bundle): WebBackForwardList? = webView?.restoreState(inState)
 
+    /**
+     * Pass-through wrapper over [WebView.addJavascriptInterface].
+     *
+     * The parameter is `Any` because this surface is engine-agnostic: GeckoView uses a
+     * different bridging mechanism entirely. That erases the concrete type, so lint cannot
+     * see that every object reaching this call is annotated with `@JavascriptInterface`
+     * (NativeBridge alone carries 67 such methods, and the extension and translate bridges
+     * are annotated the same way). The suppression is scoped to this one call, and the
+     * exemption is only sound because those call sites annotate their exported methods.
+     */
+    @android.annotation.SuppressLint("JavascriptInterface")
     fun addJavascriptInterface(obj: Any, name: String) {
         webView?.addJavascriptInterface(obj, name)
     }

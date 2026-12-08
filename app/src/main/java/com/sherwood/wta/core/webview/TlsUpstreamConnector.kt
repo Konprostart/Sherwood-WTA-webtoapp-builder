@@ -1,5 +1,6 @@
 package com.sherwood.wta.core.webview
 
+import android.os.Build
 import com.sherwood.wta.core.logging.AppLogger
 import java.io.IOException
 import java.net.InetAddress
@@ -70,11 +71,16 @@ object TlsUpstreamConnector {
             // The MITM socket already negotiated with the WebView; offering more
             // protocols upstream than the client side speaks would let the two ends
             // disagree (h2 into an http/1.1 server) and break the whole host.
-            try {
-                val params = sslSocket.sslParameters
-                params.applicationProtocols = arrayOf(restrictAlpnTo)
-                sslSocket.sslParameters = params
-            } catch (_: Exception) {
+            // ALPN is API 29+. Below that the properties do not exist and the call throws
+            // NoSuchMethodError, which `catch (_: Exception)` cannot intercept, so the
+            // version guard is what keeps this safe on API 24–28.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    val params = sslSocket.sslParameters
+                    params.applicationProtocols = arrayOf(restrictAlpnTo)
+                    sslSocket.sslParameters = params
+                } catch (_: Exception) {
+                }
             }
         }
         sslSocket.startHandshake()
@@ -92,11 +98,13 @@ object TlsUpstreamConnector {
         // mode: an idle SSE/WebSocket stream would otherwise be dropped after 60s.
         try { sslSocket.soTimeout = 0 } catch (_: Exception) {}
 
-        val negotiatedProtocol = try {
-            sslSocket.applicationProtocol
-        } catch (_: Exception) {
-            null
-        }
+        val negotiatedProtocol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                sslSocket.applicationProtocol
+            } catch (_: Exception) {
+                null
+            }
+        } else null
 
         AppLogger.d(TAG, "TLS upstream connected to $host:$port, template=${template.id}, alpn=$negotiatedProtocol")
         return TlsResult(sslSocket, negotiatedProtocol)
@@ -173,11 +181,14 @@ object TlsUpstreamConnector {
                 socket.enabledProtocols = filteredProtocols.toTypedArray()
             }
 
-            try {
-                val params = socket.sslParameters
-                params.applicationProtocols = template.alpn.toTypedArray()
-                socket.sslParameters = params
-            } catch (_: Exception) {
+            // Same API 29 gate as the direct connector above.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    val params = socket.sslParameters
+                    params.applicationProtocols = template.alpn.toTypedArray()
+                    socket.sslParameters = params
+                } catch (_: Exception) {
+                }
             }
         }
 

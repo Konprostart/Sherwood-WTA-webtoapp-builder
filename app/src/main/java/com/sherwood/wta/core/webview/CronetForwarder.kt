@@ -159,6 +159,9 @@ object CronetForwarder {
         }
     }
 
+    // useBuiltInDnsResolver is behind DnsOptions.Experimental: it is the only way to make
+    // Cronet query HTTPS (type 65) records, without which ECH has no ECHConfig to use.
+    @androidx.annotation.OptIn(org.chromium.net.DnsOptions.Experimental::class)
     private fun buildEngine(context: Context, hosts: Set<String>, port: Int): CronetEngine {
         val depsDir = CronetDependencyManager.getLibDir(context)
         val builder = CronetEngine.Builder(context)

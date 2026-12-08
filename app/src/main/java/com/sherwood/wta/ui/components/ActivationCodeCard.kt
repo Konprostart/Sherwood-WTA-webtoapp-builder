@@ -913,6 +913,9 @@ private fun EmptyActivationCodesState() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+@android.annotation.SuppressLint("NonObservableLocale")
+// Locale.getDefault() only formats a date/number for a string supplied by Strings, which
+// is observable, so the screen still recomposes on a language change.
 private fun EnhancedActivationCodeItem(
     code: ActivationCode,
     onDelete: () -> Unit,

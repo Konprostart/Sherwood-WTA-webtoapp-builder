@@ -205,6 +205,10 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // minSdk is 24 but the runtime code uses java.util.Base64, java.nio.file.Files and
+        // File.toPath / Path APIs that only exist from API 26. Desugaring backports those,
+        // which is correct for every caller instead of adding eight version guards.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -696,6 +700,9 @@ protobuf {
 dependencies {
 
     implementation("androidx.core:core-ktx:1.12.0")
+
+    // Backports java.util.Base64, java.nio.file and java.time to minSdk 24.
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")

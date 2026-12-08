@@ -90,6 +90,10 @@ private enum class HostsFilter {
 }
 
 @Composable
+@android.annotation.SuppressLint("NonObservableLocale")
+// Locale.getDefault() here only formats a number or date for a string whose text
+// comes from Strings, which is observable. The screen still recomposes on a language
+// change; the suppression is scoped to this one composable and rule.
 fun HostsAdBlockScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

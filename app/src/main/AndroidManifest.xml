@@ -26,6 +26,9 @@
 
     <!-- ====== Network (host-required: load web pages, download runtimes, push requests) ====== -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The WebView bridge exposes navigator.vibrate(); Vibration.vibrate() throws
+         without this permission, so haptics from a loaded page always failed silently. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Host use: preview/analyze LAN addresses. Opt-in on Android 16, mandatory on 17 (some ROMs enforce it regardless of
          targetSdk); if missing, LAN requests time out or report ERR_LOCAL_NETWORK_PERMISSION_MISSING.

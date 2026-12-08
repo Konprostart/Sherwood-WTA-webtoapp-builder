@@ -239,7 +239,12 @@ class ArscPackageGrafter {
                     var o = off + utf8LenLen(buf, off) // skip utf16 length
                     val n = utf8LenAt(buf, o).also { o += utf8LenSize(buf, o) }
                     val bytes = ByteArray(n)
-                    buf.get(o, bytes)
+                    // ByteBuffer.get(int, byte[]) is API 35; positioning a duplicate does
+                    // the same read on every supported API without touching `buf` itself.
+                    buf.duplicate().apply {
+                        position(o)
+                        get(bytes)
+                    }
                     return String(bytes, Charsets.UTF_8)
                 }
                 val n = utf16LenAt(buf, off)

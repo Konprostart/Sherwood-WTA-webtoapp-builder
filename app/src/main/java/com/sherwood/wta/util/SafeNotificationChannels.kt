@@ -7,6 +7,14 @@ import android.os.Build
 import com.sherwood.wta.core.logging.AppLogger
 
 object SafeNotificationChannels {
+    /**
+     * Runs [configure] on a channel that only exists from API 26; the `SDK_INT < O` return
+     * above makes every caller safe. Lint cannot see through the lambda boundary, so it
+     * reports `NotificationChannel.setShowBadge`/`enableLights`/`enableVibration` as NewApi
+     * at each call site. The suppression is scoped to this function and to that one rule;
+     * the actual guard is the runtime check below, not the annotation.
+     */
+    @Suppress("NewApi")
     fun ensure(
         context: Context,
         id: String,

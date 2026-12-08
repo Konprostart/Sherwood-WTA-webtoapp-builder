@@ -415,7 +415,15 @@ object WordPressManager {
                 return@withContext false
             }
             val output = process.inputStream.bufferedReader().readText()
-            val finished = process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)
+            // Process.waitFor(timeout, unit) is API 26+. On API 24–25 it throws
+            // NoSuchMethodError, so fall back to a plain wait there; the script the runtime
+            // runs is short-lived and the caller still gets a result either way.
+            val finished = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)
+            } else {
+                process.waitFor()
+                true
+            }
             if (!finished) {
                 process.destroyForciblyCompat()
                 script.delete()
