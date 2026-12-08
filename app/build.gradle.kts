@@ -230,7 +230,15 @@ android {
         disable += "ExpiringTargetSdkVersion"
         disable += "OldTargetApi"
 
+        // Report only, for now: the project has never run lint, so the first run is a
+        // one-time baseline measurement rather than a gate.
         abortOnError = false
+        checkReleaseBuilds = false
+
+        // Always write the report so the findings can be downloaded and classified.
+        xmlReport = true
+        htmlReport = true
+        textReport = true
     }
 
     packaging {

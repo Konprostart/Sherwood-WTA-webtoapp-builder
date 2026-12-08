@@ -79,6 +79,28 @@ jobs:
             :app:processStandardReleaseManifest \
             :shell:processReleaseManifest
 
+      # Lint has never run in this repository, so the first run is a baseline measurement.
+      # It uploads its report and does not fail the build yet; abortOnError stays false
+      # until the findings are classified. See app/build.gradle.kts.
+      - name: Android lint (baseline report)
+        run: |
+          ./gradlew --no-daemon --no-configuration-cache \
+            -Dkotlin.compiler.execution.strategy=in-process \
+            -PskipShellTemplateSync=true \
+            :app:lintStandardDebug || true
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report-${{ github.run_number }}
+          path: |
+            app/build/reports/lint-results*.html
+            app/build/reports/lint-results*.xml
+            app/build/reports/lint-results*.txt
+          if-no-files-found: warn
+          retention-days: 14
+
   apk-variant:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
