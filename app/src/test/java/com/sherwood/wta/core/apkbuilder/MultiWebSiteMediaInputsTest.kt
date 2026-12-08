@@ -149,7 +149,8 @@ class MultiWebSiteMediaInputsTest {
      */
     private fun listableArtifacts(files: List<Pair<String, Long>>): List<String> =
         files.filter { (name, size) ->
-            name.substringAfterLast('.', "").equals("apk", ignoreCase = false) &&
+            val extension = name.substringAfterLast('.', "")
+            extension.equals("apk", ignoreCase = true) &&
                 !name.endsWith(".APK.part") &&
                 !name.endsWith(".apk.part") &&
                 size > 0L

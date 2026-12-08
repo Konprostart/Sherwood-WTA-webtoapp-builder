@@ -4210,8 +4210,11 @@ builtins.__import__ = _w2a_import
         // Only completed artifacts are installable. A half-written publish staging file
         // (.part, which also ends in "apk") and a zero-byte leftover are excluded so the
         // list never offers something the installer would reject.
+        // Artifacts are written with the ".APK" suffix (see signedApk above). Comparing
+        // extension == "apk" is case-sensitive, so the previous filter matched nothing and
+        // the built-APK list was always empty. Match the suffix case-insensitively.
         return outputDir.listFiles()
-            ?.filter { it.isFile && it.extension == "apk" }
+            ?.filter { it.isFile && it.extension.equals("apk", ignoreCase = true) }
             ?.filter { !it.name.endsWith(".APK.part", ignoreCase = true) && !it.name.endsWith(".apk.part", ignoreCase = true) }
             ?.filter { it.length() > 0L }
             ?: emptyList()
