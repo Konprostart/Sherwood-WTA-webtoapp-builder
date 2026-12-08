@@ -234,12 +234,13 @@ android {
         disable += "ExpiringTargetSdkVersion"
         disable += "OldTargetApi"
 
-        // Lint is a release-quality gate that previously ran nowhere and could not fail
-        // anything. This run measures the existing backlog into lint-baseline.xml, written by
-        // lint itself, so the blocking gate that follows applies to NEW violations. The
-        // report set is always written so nothing is hidden.
-        abortOnError = false
-        checkReleaseBuilds = false
+        // Lint is a release-quality gate. It previously ran nowhere and could not fail
+        // anything, so the backlog was recorded once into lint-baseline.xml (written by lint
+        // itself) and is ignored from here on. Any NEW violation of the rules below fails the
+        // build, which is the point: the historical debt stays visible in the baseline, but
+        // it can no longer grow unnoticed.
+        abortOnError = true
+        checkReleaseBuilds = true
         baseline = file("lint-baseline.xml")
 
         // Correctness rules that make a build unreliable enough to block on.

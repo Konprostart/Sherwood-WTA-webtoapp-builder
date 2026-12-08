@@ -150,7 +150,12 @@ android {
         disable += "ExpiredTargetSdkVersion"
         disable += "ExpiringTargetSdkVersion"
         disable += "OldTargetApi"
-        abortOnError = false
+
+        // Lint must be able to fail the build, otherwise it is only a report nobody reads.
+        // The shell module compiles the same runtime sources as :app, so a violation here is
+        // the same defect; it is gated the same way.
+        abortOnError = true
+        checkReleaseBuilds = true
     }
 
     packaging {
