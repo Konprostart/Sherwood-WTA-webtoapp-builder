@@ -6,6 +6,15 @@ name: Signed branch build
 
 on:
   workflow_dispatch:
+  # workflow_dispatch is only offered once the file exists on the default branch.
+  # This narrowly scoped push trigger is how a change to this workflow starts a
+  # run until the file is present on main: it fires only for this one file on
+  # this one branch, so no unrelated push can start a signed build.
+  push:
+    branches:
+      - feat/agent-approval-modes
+    paths:
+      - .github/workflows/signed-branch-build.yml
 
 permissions:
   contents: read
