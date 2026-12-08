@@ -28,8 +28,8 @@ jobs:
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       # Pinned by the audited build artifact for THIS release. Both must be set
       # before the tag is created; the fetch step refuses to publish otherwise.
-      SHERWOOD_STANDARD_APK_ARTIFACT_ID: "16144929701"
-      SHERWOOD_STANDARD_APK_SHA256: ab32cf1425dda2d346b25858c2a06585ad02d30eb8a43afa41a2961fcc7430ff
+      SHERWOOD_STANDARD_APK_ARTIFACT_ID: "16157520328"
+      SHERWOOD_STANDARD_APK_SHA256: f2870e8a16da49295d91aad29af76d93761be2add68f2e22c22b6f0d4493f4b1
 
     steps:
       - name: Check signing secrets are configured
@@ -56,7 +56,7 @@ jobs:
           # must NOT be required to equal the commit that produced it. What is
           # required is that the APK source commit is an ancestor of this tag:
           # the release then provably ships code the tag contains.
-          apk_src="8259a0702dd48fd5c2c75d22561510039bfb4847"
+          apk_src="422ec754cee4cf8ddc7a0e66da42202956666221"
           if ! git cat-file -e "${apk_src}^{commit}" 2>/dev/null; then
             echo "::error::APK source commit $apk_src is not present in this checkout"
             exit 1
