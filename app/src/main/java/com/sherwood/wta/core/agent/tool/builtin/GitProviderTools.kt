@@ -620,7 +620,7 @@ internal fun safeArtifactFileName(raw: String): String {
     val replaced = raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
     // Collapse any run of two or more dots: `..` is the traversal token, longer runs are
     // only ever cosmetic in an artifact name.
-    val collapsed = replaced.replace(Regex("\.{2,}"), "_")
+    val collapsed = replaced.replace(Regex("\\.{2,}"), "_")
     // A leading dot would make the destination hidden; a leading/trailing underscore is safe.
     val trimmed = collapsed.trimStart('.').take(120)
     return trimmed.ifBlank { "artifact" }
