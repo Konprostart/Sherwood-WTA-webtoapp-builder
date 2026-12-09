@@ -9,6 +9,7 @@ import com.sherwood.wta.core.agent.llm.LlmGateway
 import com.sherwood.wta.core.agent.permission.PermissionChecker
 import com.sherwood.wta.core.agent.permission.PermissionPrompter
 import com.sherwood.wta.core.agent.todo.TodoManager
+import com.sherwood.wta.core.i18n.Strings
 import com.sherwood.wta.core.agent.tool.ToolContext
 import com.sherwood.wta.core.agent.tool.ToolRegistry
 import com.sherwood.wta.data.dao.WebAppDao
@@ -262,6 +263,61 @@ class AgentEngineStreamTest {
             "ok",
             events.filterIsInstance<AgentEvent.TextDelta>().last().accumulated
         )
+    }
+
+    @Test(timeout = 20_000)
+    fun `exhausted length continuations warn about truncation and then complete normally`() = runBlocking {
+        // One turn, four LENGTH responses. The engine continues up to three times
+        // (`maxContinuations` in AgentEngine), so the fourth exhausts the budget and the
+        // turn ends with the truncation notice followed by an ordinary Completed.
+        val attempt = AtomicInteger(0)
+        val gateway = object : LlmGateway {
+            override fun chatStream(req: ChatRequest): Flow<LlmEvent> = callbackFlow {
+                val n = attempt.incrementAndGet()
+                val letter = when (n) {
+                    1 -> "a"
+                    2 -> "b"
+                    3 -> "c"
+                    else -> "d"
+                }
+                trySend(LlmEvent.Started)
+                trySend(LlmEvent.TextDelta(letter))
+                trySend(LlmEvent.Done(FinishReason.LENGTH))
+                close()
+                awaitClose { }
+            }
+        }
+
+        val events = engine(gateway).run(input()).toList(mutableListOf())
+
+        assertEquals("four attempts: three continuations plus the exhausted one", 4, attempt.get())
+
+        val notices = events.filterIsInstance<AgentEvent.Notice>().map { it.message }
+        assertEquals(
+            "one continuation notice per permitted retry",
+            3,
+            notices.count { it == Strings.agentContinuing }
+        )
+        // The warning is emitted after the retries are spent, and before completion.
+        val truncationIndex = events.indexOfFirst {
+            it is AgentEvent.Notice && it.message == Strings.agentOutputTruncated
+        }
+        assertTrue("truncation notice must be emitted", truncationIndex >= 0)
+
+        val completedIndex = events.indexOfFirst { it is AgentEvent.Completed }
+        assertTrue("turn must complete", completedIndex >= 0)
+        assertTrue(
+            "Completed must follow the truncation notice",
+            truncationIndex < completedIndex
+        )
+
+        // Exhausted truncation is still reported as a normal completion, not a failure.
+        assertTrue(
+            "truncation must not raise AgentEvent.Failed",
+            events.none { it is AgentEvent.Failed }
+        )
+        val completed = events[completedIndex] as AgentEvent.Completed
+        assertEquals("abcd", completed.summary)
     }
 
     private fun engine(gateway: LlmGateway) =
