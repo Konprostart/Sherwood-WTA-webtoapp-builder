@@ -26,8 +26,7 @@ import com.sherwood.wta.core.studio.git.GitRunJob
 
 // ---------------------------------------------------------------- shared helpers
 
-private fun repoRef(connection: GitConnection, owner: String, repo: String) =
-    GitRepoRef(providerId = connection.providerId, owner = owner, repo = repo, baseUrl = connection.baseUrl)
+private fun repoRef(owner: String, repo: String) = GitRepoRef(owner = owner, name = repo)
 
 /** Resolves owner/repo from the argument or the repository Studio is pointed at. */
 private fun resolveRepo(
@@ -37,12 +36,6 @@ private fun resolveRepo(
     val raw = argString(args, "repository")?.takeIf { it.isNotBlank() }
     if (raw != null) return parseOwnerRepo(raw)
     return parseOwnerRepo(connection.repository)
-}
-
-private suspend fun requireProvider(ctx: ToolContext): Pair<GitConnection, com.sherwood.wta.core.studio.git.GitProvider>? {
-    val connection = resolveGitConnection(ctx)
-    val provider = connection.provider ?: return null
-    return connection to provider
 }
 
 /**
@@ -103,7 +96,7 @@ class GitPullRequestsTool : Tool {
             ?: return ToolResult.error("GitPullRequests: ${connection.providerName} is unavailable.")
         val (owner, repo) = resolveRepo(args, connection)
             ?: return ToolResult.error("GitPullRequests: pass `repository` as owner/repo.")
-        val ref = repoRef(connection, owner, repo)
+        val ref = repoRef(owner, repo)
 
         val number = args.get("number")?.asInt
         if (number != null) {
@@ -190,7 +183,7 @@ class GitMergePullRequestTool : Tool {
             ?: return ToolResult.error("GitMergePullRequest: pass `repository` as owner/repo.")
         val number = args.get("number")?.asInt
             ?: return ToolResult.error("GitMergePullRequest: `number` is required.")
-        val ref = repoRef(connection, owner, repo)
+        val ref = repoRef(owner, repo)
 
         // Read first so the description states what is about to be merged, and so an
         // already-closed or unmergeable pull request fails before any remote change.
@@ -272,7 +265,7 @@ class GitWorkflowRunsTool : Tool {
             ?: return ToolResult.error("GitWorkflowRuns: ${connection.providerName} is unavailable.")
         val (owner, repo) = resolveRepo(args, connection)
             ?: return ToolResult.error("GitWorkflowRuns: pass `repository` as owner/repo.")
-        val ref = repoRef(connection, owner, repo)
+        val ref = repoRef(owner, repo)
 
         val runId = args.get("runId")?.asLong
         if (runId != null) {
@@ -366,7 +359,7 @@ class GitWorkflowLogsTool : Tool {
             ?: return ToolResult.error("GitWorkflowLogs: pass `repository` as owner/repo.")
         val runId = args.get("runId")?.asLong
             ?: return ToolResult.error("GitWorkflowLogs: `runId` is required.")
-        val ref = repoRef(connection, owner, repo)
+        val ref = repoRef(owner, repo)
 
         val raw = when (val r = provider.runLogs(ref, runId)) {
             is GitResult.Success -> r.value
@@ -435,7 +428,7 @@ class GitWorkflowDispatchTool : Tool {
         val workflow = argString(args, "workflow")?.takeIf { it.isNotBlank() }
             ?: return ToolResult.error("GitWorkflowDispatch: `workflow` is required.")
         val branch = argString(args, "branch")?.takeIf { it.isNotBlank() } ?: connection.branch
-        val ref = repoRef(connection, owner, repo)
+        val ref = repoRef(owner, repo)
 
         val inputs = parseStringMap(argString(args, "inputs"))
             ?: return ToolResult.error(
