@@ -689,7 +689,10 @@ class GitWorkflowWaitTool internal constructor(
 
         val timeoutMs = ((args.get("timeoutSeconds")?.asLong ?: 300L) * 1000L)
             .coerceIn(10_000L, 1_800_000L)
-        val deadline = System.currentTimeMillis() + timeoutMs
+        // Three failed reads are enough to call the host unreachable.
+        val maxConsecutiveErrors = 3
+        val startedAt = System.currentTimeMillis()
+        var deadline = startedAt + timeoutMs
         var interval = 5_000L
         var last: GitPipelineRun? = null
         var lastError: String? = null
@@ -709,12 +712,17 @@ class GitWorkflowWaitTool internal constructor(
                     // failures should stop rather than spin until the deadline.
                     consecutiveErrors++
                     lastError = r.message ?: r.kind.name
-                    if (consecutiveErrors >= 3) {
+                    if (consecutiveErrors >= maxConsecutiveErrors) {
                         return ToolResult.error(
                             "GitWorkflowWait: could not read run $runId after " +
                                 "$consecutiveErrors attempts — $lastError"
                         )
                     }
+                    // The error budget must be reachable whatever the timeout: a provider
+                    // that fails every attempt would otherwise be overtaken by the deadline,
+                    // because each retry sleeps. Push the deadline out by the retry wait so
+                    // three failures always resolve to an error rather than "still running".
+                    deadline = maxOf(deadline, System.currentTimeMillis() + interval + 1_000L)
                 }
             }
             if (System.currentTimeMillis() + interval > deadline) {
