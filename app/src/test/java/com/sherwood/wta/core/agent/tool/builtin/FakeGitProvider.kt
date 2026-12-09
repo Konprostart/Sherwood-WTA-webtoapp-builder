@@ -9,6 +9,7 @@ import com.sherwood.wta.core.studio.git.GitChangeRequestTerm
 import com.sherwood.wta.core.studio.git.GitCheck
 import com.sherwood.wta.core.studio.git.GitCheckSummary
 import com.sherwood.wta.core.studio.git.GitCommitSummary
+import com.sherwood.wta.core.studio.git.GitCommitWriter
 import com.sherwood.wta.core.studio.git.GitFileContent
 import com.sherwood.wta.core.studio.git.GitMergeResult
 import com.sherwood.wta.core.studio.git.GitPipeline
@@ -176,4 +177,12 @@ internal class FakeGitProvider(
 
     override suspend fun releases(ref: GitRepoRef, perPage: Int): GitResult<List<GitRelease>> = unsupported()
     override suspend fun downloadReleaseAsset(asset: GitReleaseAsset): GitResult<ByteArray> = unsupported()
+    override suspend fun downloadArchive(
+        ref: GitRepoRef,
+        branch: String,
+        target: File,
+        onProgress: (Float) -> Unit
+    ): GitResult<Unit> = unsupported()
+
+    override fun commitWriter(): GitCommitWriter? = null
 }
