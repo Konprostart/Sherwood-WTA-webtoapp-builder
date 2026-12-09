@@ -94,7 +94,14 @@ sealed class RepoBridgeCommitResult {
 
     data class Failure(
         val reason: RepoBridgeCommitFailureKind,
-        val detail: String? = null
+        val detail: String? = null,
+        /**
+         * HTTP status the host answered with, when the failure came from an API call.
+         * Null means the failure never reached the network (missing metadata, no changes,
+         * a local gate). Kept so a report can distinguish "the token was refused" from
+         * "the request never left the device".
+         */
+        val statusCode: Int? = null
     ) : RepoBridgeCommitResult()
 }
 
@@ -336,7 +343,8 @@ class RepoBridgeCommitUseCase(
                 cachedPlan = null
                 RepoBridgeCommitResult.Failure(
                     published.kind.toCommitFailure(),
-                    published.message
+                    published.message,
+                    published.statusCode
                 )
             }
         }

@@ -636,9 +636,17 @@ class GitOpenChangeRequestTool : Tool {
     }.trimEnd()
 
     /** Turns a publisher failure into a sentence that names the reason and the next step. */
-    private fun descriptionOf(failure: RepoBridgeCommitResult.Failure): String {
+    /**
+     * Human-readable cause plus the machine facts a report needs.
+     *
+     * Without the kind and HTTP status a failed push is indistinguishable from a local
+     * refusal, so the agent cannot tell the user which fix applies. Both are safe: the
+     * kind is an enum name and the status is a number. Nothing from the request (token,
+     * headers, credentials) is included.
+     */
+    internal fun descriptionOf(failure: RepoBridgeCommitResult.Failure): String {
         val detail = failure.detail?.takeIf { it.isNotBlank() }
-        return when (failure.reason) {
+        val explain = when (failure.reason) {
             RepoBridgeCommitFailureKind.NO_TOKEN ->
                 "$name: no token is stored for the active host."
             RepoBridgeCommitFailureKind.UNAUTHORIZED ->
@@ -685,6 +693,8 @@ class GitOpenChangeRequestTool : Tool {
                 "$name: the host rejected the change set" +
                     (detail?.let { " ($it)" } ?: "") + "."
         }
+        return explain + " [failure: ${failure.reason.name}" +
+            (failure.statusCode?.let { ", HTTP $it" } ?: ", no HTTP call") + "]"
     }
 
     /**
