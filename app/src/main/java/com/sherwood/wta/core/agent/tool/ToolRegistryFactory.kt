@@ -42,6 +42,9 @@ import com.sherwood.wta.core.agent.tool.builtin.GitListRepositoriesTool
 import com.sherwood.wta.core.agent.tool.builtin.GitOpenChangeRequestTool
 import com.sherwood.wta.core.agent.tool.builtin.GitStatusTool
 import com.sherwood.wta.core.agent.tool.builtin.GitMergePullRequestTool
+import com.sherwood.wta.core.agent.tool.builtin.GitArtifactsTool
+import com.sherwood.wta.core.agent.tool.builtin.GitPullRequestChecksTool
+import com.sherwood.wta.core.agent.tool.builtin.GitWorkflowWaitTool
 import com.sherwood.wta.core.agent.tool.builtin.GitPullRequestsTool
 import com.sherwood.wta.core.agent.tool.builtin.GitWorkflowDispatchTool
 import com.sherwood.wta.core.agent.tool.builtin.GitWorkflowLogsTool
@@ -173,6 +176,9 @@ class ToolRegistryFactory(
         GitWorkflowRunsTool(),
         GitWorkflowLogsTool(),
         GitWorkflowDispatchTool(),
+        GitWorkflowWaitTool(),
+        GitArtifactsTool(),
+        GitPullRequestChecksTool(),
         PreviewTool(),
     )
 

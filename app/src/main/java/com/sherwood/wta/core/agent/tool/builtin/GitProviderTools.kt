@@ -485,3 +485,305 @@ class GitWorkflowDispatchTool : Tool {
         }.getOrNull()
     }
 }
+
+// ---------------------------------------------------------------- artifacts
+
+class GitArtifactsTool : Tool {
+    override val name = "GitArtifacts"
+
+    override val description = """
+        List the artifacts a workflow run uploaded, or download one into this chat's
+        working folder. Read-only with respect to the repository: nothing is pushed.
+        Pass `runId` to list. Add `name` to download that artifact — it is written under
+        `artifacts/<runId>/` in this chat's folder and the local path is returned. An
+        artifact is a zip, so the downloaded file keeps the server's name.
+        Large artifacts are capped; an expired artifact is refused rather than fetched.
+    """.trimIndent()
+
+    override val parametersSchema: JsonElement = jsonSchema {
+        string("repository", "owner/repo. Omit to use the repository Studio is pointed at.")
+        integer("runId", "The workflow run id.", required = true)
+        string("name", "Download this artifact instead of listing. Must match exactly.")
+    }
+
+    // Reading the run and fetching a file the user asked for changes no repository state.
+    override fun isReadOnly(): Boolean = true
+
+    override fun activityDescription(args: JsonObject): String? {
+        val name = argString(args, "name")
+        return if (name != null) "Downloading artifact $name" else "Listing artifacts"
+    }
+
+    override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
+        val connection = resolveGitConnection(ctx)
+        if (!connection.hasToken) return ToolResult.ok(notConnectedMessage(connection))
+        connection.failure?.let { return ToolResult.error("GitArtifacts: $it") }
+        val provider = connection.provider
+            ?: return ToolResult.error("GitArtifacts: ${connection.providerName} is unavailable.")
+        val (owner, repo) = resolveRepo(args, connection)
+            ?: return ToolResult.error("GitArtifacts: pass `repository` as owner/repo.")
+        val runId = args.get("runId")?.asLong
+            ?: return ToolResult.error("GitArtifacts: `runId` is required.")
+        val ref = repoRef(owner, repo)
+
+        val artifacts = when (val r = provider.runArtifacts(ref, runId)) {
+            is GitResult.Success -> r.value
+            is GitResult.Failure -> return ToolResult.error("GitArtifacts: ${r.message}")
+        }
+        if (artifacts.isEmpty()) return ToolResult.ok("Run $runId in $owner/$repo has no artifacts.")
+
+        val wanted = argString(args, "name")?.takeIf { it.isNotBlank() }
+        if (wanted == null) {
+            return ToolResult.ok(
+                buildString {
+                    appendLine("Run $runId in $owner/$repo — ${artifacts.size} artifact(s):")
+                    artifacts.take(40).forEach { a ->
+                        appendLine(
+                            "  ${a.name} — ${formatBytes(a.sizeInBytes)}" +
+                                (if (a.expired) " (expired)" else "")
+                        )
+                    }
+                    appendLine("Pass `name` to download one.")
+                }.trimEnd()
+            )
+        }
+
+        val artifact = artifacts.firstOrNull { it.name == wanted }
+            ?: return ToolResult.error(
+                "GitArtifacts: run $runId has no artifact named '$wanted'. " +
+                    "Available: " + artifacts.joinToString(", ") { it.name }
+            )
+        if (artifact.expired) {
+            return ToolResult.error("GitArtifacts: '${artifact.name}' has expired on the host.")
+        }
+
+        // The destination is a fixed, app-controlled subfolder: the artifact name is used
+        // only as a file name inside it, never as a path.
+        val safeName = artifact.name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
+            .ifBlank { "artifact" }
+        val relativeDir = "artifacts/$runId"
+        val relativePath = "$relativeDir/$safeName"
+        val resolved = ctx.fileManager.resolveSafe(ctx.sessionId, relativePath)
+            ?: return ToolResult.error(
+                "GitArtifacts: '$relativePath' is not a path inside this chat's working folder."
+            )
+        val sessionRoot = ctx.fileManager.getSessionRoot(ctx.sessionId).canonicalFile
+        val target = resolved.canonicalFile
+        if (!target.path.startsWith(sessionRoot.path + java.io.File.separator)) {
+            return ToolResult.error("GitArtifacts: refusing to write outside this chat's folder.")
+        }
+
+        val targetFile = java.io.File(target.path)
+        targetFile.parentFile?.let { parent ->
+            if (!parent.exists() && !parent.mkdirs()) {
+                return ToolResult.error("GitArtifacts: could not create '$relativeDir'.")
+            }
+        }
+        if (targetFile.exists() && !targetFile.delete()) {
+            // Refusing beats truncating a file the user may be looking at.
+            return ToolResult.error(
+                "GitArtifacts: '$relativePath' already exists and cannot be replaced."
+            )
+        }
+
+        when (val r = provider.downloadArtifactTo(artifact, targetFile)) {
+            is GitResult.Failure -> {
+                runCatching { targetFile.delete() }
+                return ToolResult.error("GitArtifacts: download failed — ${r.message}")
+            }
+            is GitResult.Success -> Unit
+        }
+        val written = targetFile.length()
+        if (written <= 0L) {
+            targetFile.delete()
+            return ToolResult.error("GitArtifacts: '${artifact.name}' downloaded empty.")
+        }
+
+        return ToolResult.ok(
+            "Downloaded '${artifact.name}' from run $runId in $owner/$repo " +
+                "(${formatBytes(written)} on disk, ${formatBytes(artifact.sizeInBytes)} reported) " +
+                "to '$relativePath' in this chat's working folder."
+        )
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0))
+}
+
+// ---------------------------------------------------------------- workflow wait
+
+class GitWorkflowWaitTool : Tool {
+    override val name = "GitWorkflowWait"
+
+    override val description = """
+        Wait for an ALREADY DISPATCHED workflow run to finish. Read-only: this never
+        starts a run — use GitWorkflowDispatch for that, then pass the run id here.
+        Polls with backoff until the run reaches a terminal state or `timeoutSeconds`
+        elapses, and returns the final status with each job's conclusion. A timeout is
+        reported as "still running", never as failure. Artifacts are not downloaded;
+        pass the run id to GitArtifacts when you want them.
+    """.trimIndent()
+
+    override val parametersSchema: JsonElement = jsonSchema {
+        string("repository", "owner/repo. Omit to use the repository Studio is pointed at.")
+        integer("runId", "The run to wait for.", required = true)
+        integer("timeoutSeconds", "Hard cap on the wait (default 300, max 1800).")
+    }
+
+    override fun isReadOnly(): Boolean = true
+
+    override fun activityDescription(args: JsonObject): String? =
+        args.get("runId")?.asLong?.let { "Waiting for run $it" }
+
+    override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
+        val connection = resolveGitConnection(ctx)
+        if (!connection.hasToken) return ToolResult.ok(notConnectedMessage(connection))
+        connection.failure?.let { return ToolResult.error("GitWorkflowWait: $it") }
+        val provider = connection.provider
+            ?: return ToolResult.error("GitWorkflowWait: ${connection.providerName} is unavailable.")
+        val (owner, repo) = resolveRepo(args, connection)
+            ?: return ToolResult.error("GitWorkflowWait: pass `repository` as owner/repo.")
+        val runId = args.get("runId")?.asLong
+            ?: return ToolResult.error("GitWorkflowWait: `runId` is required.")
+        val ref = repoRef(owner, repo)
+
+        val timeoutMs = ((args.get("timeoutSeconds")?.asLong ?: 300L) * 1000L)
+            .coerceIn(10_000L, 1_800_000L)
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var interval = 5_000L
+        var last: GitPipelineRun? = null
+        var lastError: String? = null
+        var consecutiveErrors = 0
+
+        while (true) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            when (val r = provider.run(ref, runId)) {
+                is GitResult.Success -> {
+                    last = r.value
+                    consecutiveErrors = 0
+                    lastError = null
+                    if (r.value.isTerminal) break
+                }
+                is GitResult.Failure -> {
+                    // A transient API error must not abandon a real run, but repeated
+                    // failures should stop rather than spin until the deadline.
+                    consecutiveErrors++
+                    lastError = r.message ?: r.kind.name
+                    if (consecutiveErrors >= 3) {
+                        return ToolResult.error(
+                            "GitWorkflowWait: could not read run $runId after " +
+                                "$consecutiveErrors attempts — $lastError"
+                        )
+                    }
+                }
+            }
+            if (System.currentTimeMillis() + interval > deadline) {
+                val run = last
+                return ToolResult.ok(
+                    buildString {
+                        appendLine("Run $runId is still ${run?.status ?: "unknown"} after " +
+                            "${timeoutMs / 1000}s; it did not finish within the wait.")
+                        if (run != null) appendLine(formatRunSummary(run))
+                        appendLine("Call GitWorkflowWait again with a longer timeout to keep waiting.")
+                    }.trimEnd()
+                )
+            }
+            kotlinx.coroutines.delay(interval)
+            interval = (interval + 2_000L).coerceAtMost(15_000L)
+        }
+
+        val finished = last ?: return ToolResult.error("GitWorkflowWait: run $runId disappeared.")
+        val jobs = when (val r = provider.jobs(ref, runId)) {
+            is GitResult.Success -> r.value
+            is GitResult.Failure -> emptyList()
+        }
+        return ToolResult.ok(
+            buildString {
+                appendLine(formatRunSummary(finished))
+                appendLine("Result: " + (if (finished.isSuccessful) "SUCCESS" else "NOT SUCCESSFUL"))
+                if (jobs.isNotEmpty()) {
+                    appendLine("Jobs:")
+                    jobs.forEach { job ->
+                        appendLine("  ${job.name} — ${job.conclusion ?: job.status}")
+                    }
+                }
+                if (!finished.isSuccessful) {
+                    appendLine("Use GitWorkflowLogs with runId $runId to read the failure.")
+                }
+            }.trimEnd()
+        )
+    }
+
+    private fun formatRunSummary(run: GitPipelineRun): String =
+        "Run #${run.id} ${run.displayTitle ?: run.name} [${run.conclusion ?: run.status}] " +
+            "on ${run.branch ?: "-"}" + (run.htmlUrl?.let { " — $it" } ?: "")
+}
+
+// ---------------------------------------------------------------- checks
+
+class GitPullRequestChecksTool : Tool {
+    override val name = "GitPullRequestChecks"
+
+    override val description = """
+        Read the CI check summary for a commit or pull request head. Read-only.
+        Pass `revision` (a commit sha) or `number` of a pull request whose head should be
+        checked. Returns the aggregate state with each check's conclusion, so you can tell
+        whether a pull request is ready before proposing a merge.
+    """.trimIndent()
+
+    override val parametersSchema: JsonElement = jsonSchema {
+        string("repository", "owner/repo. Omit to use the repository Studio is pointed at.")
+        string("revision", "Commit sha to check. Omit when passing `number`.")
+        integer("number", "Pull request number; its head commit is checked.")
+    }
+
+    override fun isReadOnly(): Boolean = true
+
+    override fun activityDescription(args: JsonObject): String? = "Reading CI checks"
+
+    override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
+        val connection = resolveGitConnection(ctx)
+        if (!connection.hasToken) return ToolResult.ok(notConnectedMessage(connection))
+        connection.failure?.let { return ToolResult.error("GitPullRequestChecks: $it") }
+        val provider = connection.provider
+            ?: return ToolResult.error("GitPullRequestChecks: ${connection.providerName} is unavailable.")
+        val (owner, repo) = resolveRepo(args, connection)
+            ?: return ToolResult.error("GitPullRequestChecks: pass `repository` as owner/repo.")
+        val ref = repoRef(owner, repo)
+
+        val revision = argString(args, "revision")?.takeIf { it.isNotBlank() }
+            ?: args.get("number")?.asInt?.let { number ->
+                when (val r = provider.changeRequest(ref, number)) {
+                    is GitResult.Success -> r.value.headSha
+                    is GitResult.Failure -> return ToolResult.error("GitPullRequestChecks: ${r.message}")
+                }
+            }
+            ?: return ToolResult.error(
+                "GitPullRequestChecks: pass `revision` (a commit sha) or `number` (a pull request)."
+            )
+
+        val summary = when (val r = provider.checks(ref, revision)) {
+            is GitResult.Success -> r.value
+            is GitResult.Failure -> return ToolResult.error("GitPullRequestChecks: ${r.message}")
+        }
+        if (summary.checks.isEmpty()) {
+            return ToolResult.ok("$owner/$repo has no checks for ${revision.take(8)}.")
+        }
+        return ToolResult.ok(
+            buildString {
+                appendLine("Checks for ${revision.take(8)} in $owner/$repo:")
+                appendLine(
+                    "State: ${summary.state} " +
+                        "(${summary.passing} passing, ${summary.failing} failing, " +
+                        "${summary.pending} pending of ${summary.total})"
+                )
+                summary.checks.take(40).forEach { check ->
+                    appendLine("  ${check.name} — ${check.conclusion ?: check.status}")
+                }
+            }.trimEnd()
+        )
+    }
+}
