@@ -96,16 +96,13 @@ jobs:
       # itself via --baseline; nothing here hand-writes or filters findings.
       - name: Android lint (measure baseline)
         run: |
-          # AGP only writes a baseline that does not already exist. Removing the stale file
-          # first is what makes lint regenerate it from the findings it reports today; the
-          # regenerated copy is uploaded so it can be committed and audited. Nothing is
-          # suppressed that lint did not itself report.
-          rm -f app/lint-baseline.xml
+          # The gate is enforced, not measured: abortOnError is true in app/build.gradle.kts
+          # and app/lint-baseline.xml holds the reviewed backlog, so a NEW violation fails
+          # this step. Refreshing the baseline is a deliberate, separate act.
           ./gradlew --no-daemon --no-configuration-cache \
             -Dkotlin.compiler.execution.strategy=in-process \
             -PskipShellTemplateSync=true \
             -PallowDebugSignedRelease=true \
-            -PlintWriteBaseline=true \
             :app:lintStandardDebug
 
       # Ask AGP to regenerate the report set after the task, then hand the exact

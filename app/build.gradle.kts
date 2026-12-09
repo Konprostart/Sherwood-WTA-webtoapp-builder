@@ -235,16 +235,12 @@ android {
         disable += "OldTargetApi"
 
         // Lint is a release-quality gate. It previously ran nowhere and could not fail
-        // anything, so the backlog lives in lint-baseline.xml and is ignored from here on.
-        // Any NEW violation of the rules below fails the build.
-        // The gate stays on for normal runs. `-PlintWriteBaseline=true` switches the baseline
-        // into refresh mode for one deliberate run: lint rewrites the file from what it
-        // actually finds, then the gate is enforced again. Without the flag nothing changes,
-        // so no ordinary build can quietly absorb a new finding into the baseline.
-        val writeBaseline = providers.gradleProperty("lintWriteBaseline")
-            .map(String::toBoolean).orElse(false)
-        abortOnError = !writeBaseline.get()
-        checkReleaseBuilds = !writeBaseline.get()
+        // anything, so the reviewed backlog lives in lint-baseline.xml (regenerated from
+        // lint's own output at 674 entries) and is ignored. Any NEW violation of the rules
+        // below fails the build. Refreshing the baseline is a deliberate act: AGP only
+        // rewrites it when the file is absent.
+        abortOnError = true
+        checkReleaseBuilds = true
         baseline = file("lint-baseline.xml")
 
         // Correctness rules that make a build unreliable enough to block on.
