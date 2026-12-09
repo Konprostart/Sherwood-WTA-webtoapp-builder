@@ -10,6 +10,7 @@ import com.sherwood.wta.core.studio.git.GitPipeline
 import com.sherwood.wta.core.studio.git.GitPipelineRun
 import com.sherwood.wta.core.studio.git.GitRepoRef
 import com.sherwood.wta.core.studio.git.GitResult
+import kotlinx.coroutines.ensureActive
 import com.sherwood.wta.core.studio.git.GitRunJob
 
 /**
