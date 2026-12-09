@@ -41,10 +41,10 @@ class RepoBridgeMetadataRoundTripTest {
 
     private fun metadata(
         provider: GitProviderId = GitProviderId.GITHUB,
-        baseSha: String? = "abc123"
+        baseSha: String? = "d1c795d32e05eeed044e44817d87850382b3e62e"
     ) = RepoBridgeMetadata(
         provider = provider.storageId,
-        host = "https://github.com",
+        host = "github.com",
         owner = "Konprostart",
         repo = "Sherwood-WTA-webtoapp-builder",
         ref = "main",
@@ -61,7 +61,7 @@ class RepoBridgeMetadataRoundTripTest {
         assertThat(read!!.owner).isEqualTo("Konprostart")
         assertThat(read.repo).isEqualTo("Sherwood-WTA-webtoapp-builder")
         assertThat(read.ref).isEqualTo("main")
-        assertThat(read.baseSha).isEqualTo("abc123")
+        assertThat(read.baseSha).isEqualTo("d1c795d32e05eeed044e44817d87850382b3e62e")
         assertThat(read.providerId).isEqualTo(GitProviderId.GITHUB)
     }
 
@@ -123,7 +123,7 @@ class RepoBridgeMetadataRoundTripTest {
     fun `a schema 1 record is upgraded to the current schema on read`() {
         // Schema 1 predates multi-provider support, so it can only have come from GitHub.
         File(dir, RepoBridgeMetadataStore.FILE_NAME).writeText(
-            """{"schemaVersion":1,"host":"https://github.com","owner":"a","repo":"b","ref":"main"}"""
+            """{"schemaVersion":1,"host":"github.com","owner":"a","repo":"b","ref":"main"}"""
         )
 
         val read = store.read(dir)

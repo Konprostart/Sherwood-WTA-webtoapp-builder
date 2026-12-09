@@ -20,6 +20,7 @@ import com.sherwood.wta.core.studio.git.GitProviderLookup
 import com.sherwood.wta.core.studio.git.GitProviderRegistry
 import com.sherwood.wta.core.studio.git.GitRepoRef
 import com.sherwood.wta.core.studio.git.GitResult
+import com.sherwood.wta.core.studio.git.RepoArchive
 import com.sherwood.wta.core.studio.git.GitStudio
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -412,7 +413,10 @@ class GitImportRepositoryTool : Tool {
             )
         val metadata = RepoBridgeMetadata(
             provider = connection.providerId.storageId,
-            host = connection.baseUrl,
+            // RepoBridgeMetadata.host is a bare host[:port], not a URL: the record is
+            // validated against ^[A-Za-z0-9.-]+(:[0-9]{1,5})?$. baseUrl is a URL, so writing
+            // it verbatim made every real import fail validation.
+            host = RepoArchive.hostOf(connection.baseUrl) ?: connection.baseUrl,
             owner = owner,
             repo = repo,
             ref = branch,
