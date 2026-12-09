@@ -60,7 +60,17 @@ sealed class AgentEvent {
 
     data class Notice(val message: String) : AgentEvent()
 
-    data class Completed(val summary: String, val toolCallCount: Int) : AgentEvent()
+    /**
+     * [summaryTruncated] is a TURN-level fact, not a description of the final iteration:
+     * true once the LENGTH continuation budget has been exhausted at any point during
+     * this user turn. It stays true across every later tool round of the same turn and
+     * is only reset when a genuinely new user turn starts (or the session changes).
+     */
+    data class Completed(
+        val summary: String,
+        val toolCallCount: Int,
+        val summaryTruncated: Boolean = false
+    ) : AgentEvent()
 
     data class PlanReviewRequired(val planPath: String) : AgentEvent()
 

@@ -266,10 +266,10 @@ class AgentEngineStreamTest {
     }
 
     @Test(timeout = 20_000)
-    fun `exhausted length continuations warn about truncation and then complete normally`() = runBlocking {
+    fun `exhausted length continuations flag the completion as truncated`() = runBlocking {
         // One turn, four LENGTH responses. The engine continues up to three times
         // (`maxContinuations` in AgentEngine), so the fourth exhausts the budget and the
-        // turn ends with the truncation notice followed by an ordinary Completed.
+        // turn ends with an ordinary Completed that must carry the truncation flag.
         val attempt = AtomicInteger(0)
         val gateway = object : LlmGateway {
             override fun chatStream(req: ChatRequest): Flow<LlmEvent> = callbackFlow {
@@ -298,26 +298,116 @@ class AgentEngineStreamTest {
             3,
             notices.count { it == Strings.agentContinuing }
         )
-        // The warning is emitted after the retries are spent, and before completion.
-        val truncationIndex = events.indexOfFirst {
-            it is AgentEvent.Notice && it.message == Strings.agentOutputTruncated
-        }
-        assertTrue("truncation notice must be emitted", truncationIndex >= 0)
-
-        val completedIndex = events.indexOfFirst { it is AgentEvent.Completed }
-        assertTrue("turn must complete", completedIndex >= 0)
+        // The warning used to travel as a transient Notice, which the Completed event
+        // immediately overwrote in the ViewModel and the snackbar then dismissed. It is
+        // now a property of the completion itself, so it cannot be lost that way.
+        val completed = events.last()
+        assertTrue("turn must complete", completed is AgentEvent.Completed)
+        completed as AgentEvent.Completed
         assertTrue(
-            "Completed must follow the truncation notice",
-            truncationIndex < completedIndex
+            "exhausted LENGTH budget must mark the summary as truncated",
+            completed.summaryTruncated
         )
-
-        // Exhausted truncation is still reported as a normal completion, not a failure.
-        assertTrue(
-            "truncation must not raise AgentEvent.Failed",
-            events.none { it is AgentEvent.Failed }
-        )
-        val completed = events[completedIndex] as AgentEvent.Completed
         assertEquals("abcd", completed.summary)
+    }
+
+    /**
+     * The truncation flag is TURN-level: it must survive later tool rounds of the same
+     * turn and still be set on a Completed that arrives after the final response came
+     * back with a clean STOP. Deriving the flag from the last finishReason would report
+     * `false` here even though the transcript really was cut off.
+     */
+    @Test(timeout = 20_000)
+    fun `truncation survives a later tool round that completes cleanly`() = runBlocking {
+        val attempt = AtomicInteger(0)
+        val gateway = object : LlmGateway {
+            override fun chatStream(req: ChatRequest): Flow<LlmEvent> = callbackFlow {
+                val n = attempt.incrementAndGet()
+                trySend(LlmEvent.Started)
+                when (n) {
+                    1 -> {
+                        trySend(LlmEvent.TextDelta("a"))
+                        trySend(LlmEvent.Done(FinishReason.LENGTH))
+                    }
+                    2 -> {
+                        trySend(LlmEvent.TextDelta("b"))
+                        trySend(LlmEvent.Done(FinishReason.LENGTH))
+                    }
+                    3 -> {
+                        trySend(LlmEvent.TextDelta("c"))
+                        trySend(LlmEvent.Done(FinishReason.LENGTH))
+                    }
+                    // Fourth response: spent budget, prose AND a tool call.
+                    4 -> {
+                        trySend(LlmEvent.TextDelta("d"))
+                        trySend(LlmEvent.ToolCallBegin("call_1", "noop"))
+                        trySend(LlmEvent.ToolCallEnd("call_1", "noop", "{}"))
+                        trySend(LlmEvent.Done(FinishReason.LENGTH))
+                    }
+                    else -> {
+                        trySend(LlmEvent.TextDelta("finish"))
+                        trySend(LlmEvent.Done(FinishReason.STOP))
+                    }
+                }
+                close()
+                awaitClose { }
+            }
+        }
+
+        val events = engine(gateway).run(input()).toList(mutableListOf())
+
+        assertEquals("five streams: three continuations, the spent one, one tool round", 5, attempt.get())
+        assertTrue(
+            "the tool call must actually execute in its own round",
+            events.any { it is AgentEvent.ToolFinished && it.name == "noop" }
+        )
+
+        val completed = events.last()
+        assertTrue("turn must complete", completed is AgentEvent.Completed)
+        completed as AgentEvent.Completed
+        assertEquals("one executed tool call is counted", 1, completed.toolCallCount)
+        assertTrue(
+            "the final round ended in STOP, but the turn was truncated earlier",
+            completed.summaryTruncated
+        )
+    }
+
+    @Test(timeout = 15_000)
+    fun `a clean stop is not flagged as truncated`() = runBlocking {
+        val gateway = object : LlmGateway {
+            override fun chatStream(req: ChatRequest): Flow<LlmEvent> = callbackFlow {
+                trySend(LlmEvent.Started)
+                trySend(LlmEvent.TextDelta("complete answer"))
+                trySend(LlmEvent.Done(FinishReason.STOP))
+                close()
+                awaitClose { }
+            }
+        }
+
+        val events = engine(gateway).run(input()).toList(mutableListOf())
+
+        val completed = events.last() as AgentEvent.Completed
+        assertEquals("complete answer", completed.summary)
+        assertTrue("a STOP turn is a whole summary", !completed.summaryTruncated)
+    }
+
+    /** A turn that never speaks at all still must not claim truncation. */
+    @Test(timeout = 15_000)
+    fun `an empty stream is not flagged as truncated`() = runBlocking {
+        val gateway = object : LlmGateway {
+            override fun chatStream(req: ChatRequest): Flow<LlmEvent> = callbackFlow {
+                trySend(LlmEvent.Started)
+                trySend(LlmEvent.Done(FinishReason.STOP))
+                close()
+                awaitClose { }
+            }
+        }
+
+        val events = engine(gateway).run(input()).toList(mutableListOf())
+
+        val completed = events.last() as AgentEvent.Completed
+        assertEquals(Strings.agentEmptyResponse, completed.summary)
+        assertTrue("no budget was ever spent", !completed.summaryTruncated)
     }
 
     private fun engine(gateway: LlmGateway) =

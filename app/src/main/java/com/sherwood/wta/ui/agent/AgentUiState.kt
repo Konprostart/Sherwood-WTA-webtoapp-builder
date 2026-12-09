@@ -125,6 +125,14 @@ data class AgentUiState(
     val error: String? = null,
     val info: String? = null,
 
+    /**
+     * The summary of the last finished turn is known to be cut off: the engine's LENGTH
+     * continuation budget was exhausted at some point during that turn. Kept apart from
+     * [info] on purpose — [info] is consumed and cleared by the transient snackbar, which
+     * is exactly how the only previous trace of truncation used to vanish.
+     */
+    val summaryTruncated: Boolean = false,
+
     val inputTokens: Int = 0,
     val outputTokens: Int = 0,
     val estimatedContextTokens: Int = 0,

@@ -68,4 +68,39 @@ class AgentUiStatePermissionPromptTest {
 
         assertThat(state.copy(pendingPermission = null).pendingPermission).isNull()
     }
+
+    @Test
+    fun `a fresh state carries no truncation warning`() {
+        assertThat(AgentUiState().summaryTruncated).isFalse()
+    }
+
+    @Test
+    fun `dismissing the truncation warning leaves error and info untouched`() {
+        // The warning lives in its own field precisely so that clearing it cannot wipe an
+        // unrelated banner — which is what reusing dismissBanner/dismissBanner's fields
+        // would have done.
+        val state = AgentUiState(
+            summaryTruncated = true,
+            error = "engine failed",
+            info = "turn finished"
+        )
+
+        val dismissed = state.copy(summaryTruncated = false)
+
+        assertThat(dismissed.summaryTruncated).isFalse()
+        assertThat(dismissed.error).isEqualTo("engine failed")
+        assertThat(dismissed.info).isEqualTo("turn finished")
+    }
+
+    @Test
+    fun `clearing transient banners does not clear the truncation warning`() {
+        // dismissBanner() only nulls error/info; the persistent flag must outlive it,
+        // otherwise the snackbar consumed right after Completed would hide the warning
+        // exactly as the old transient Notice did.
+        val state = AgentUiState(summaryTruncated = true, info = "turn finished")
+
+        val afterBannerClear = state.copy(error = null, info = null)
+
+        assertThat(afterBannerClear.summaryTruncated).isTrue()
+    }
 }

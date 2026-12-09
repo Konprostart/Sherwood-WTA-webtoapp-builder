@@ -346,6 +346,10 @@ fun AgentScreen(
                         }
                     )
                 }
+
+                if (state.summaryTruncated) {
+                    TruncationBanner(onDismiss = vm::dismissTruncation)
+                }
                 Conversation(
                     state = state,
                     actions = messageActions,
@@ -498,6 +502,26 @@ private fun EditingHint(onCancel: () -> Unit) {
             tone = WtaStatusTone.Info,
             actionLabel = Strings.agentEditingCancel,
             onAction = onCancel
+        )
+    }
+}
+
+@Composable
+private fun TruncationBanner(onDismiss: () -> Unit) {
+    Box(
+        modifier = Modifier.padding(
+            horizontal = WtaSpacing.ScreenHorizontal,
+            vertical = WtaSpacing.Small
+        )
+    ) {
+        // Persistent on purpose: unlike a snackbar this stays until the next turn or an
+        // explicit dismissal, so a turn that silently ran out of continuation budget can
+        // no longer read as an ordinary successful completion.
+        WtaStatusBanner(
+            message = Strings.agentOutputTruncated,
+            tone = WtaStatusTone.Warning,
+            actionLabel = Strings.agentSlashClose,
+            onAction = onDismiss
         )
     }
 }

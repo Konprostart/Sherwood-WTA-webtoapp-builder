@@ -1017,6 +1017,15 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(error = null, info = null) }
     }
 
+    /**
+     * Clears ONLY the persistent truncation warning. Deliberately separate from
+     * [dismissBanner], which also wipes an unrelated error/info another path may be
+     * showing at the same moment.
+     */
+    fun dismissTruncation() {
+        _ui.update { it.copy(summaryTruncated = false) }
+    }
+
     fun answerPermission(toolCallId: String, response: PermissionResponse) {
         service?.permissionPrompter?.respond(toolCallId, response)
         _ui.update { it.copy(pendingPermission = null) }
@@ -1085,7 +1094,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
         // (the second AgentService.start() cancels the first without finalizing it,
         // leaving its tool cards stuck in a running state in the session history).
         // Every failure path below must reset to Idle.
-        _ui.update { it.copy(phase = AgentUiState.Phase.Connecting) }
+        _ui.update { it.copy(phase = AgentUiState.Phase.Connecting, summaryTruncated = false) }
 
         viewModelScope.launch {
             try {
@@ -1439,7 +1448,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
         if (!_ui.value.canSend) return
         // Flip synchronously like send(): truncateAt/get give a double-tap the same
         // TOCTOU window that duplicated turns before.
-        _ui.update { it.copy(phase = AgentUiState.Phase.Connecting) }
+        _ui.update { it.copy(phase = AgentUiState.Phase.Connecting, summaryTruncated = false) }
         viewModelScope.launch {
             try {
                 val s0 = sessionStore.get(sid) ?: run {
@@ -1890,7 +1899,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
         val request = com.sherwood.wta.core.agent.autoprompt.AutoPromptHandoff
             .consume(current.id) ?: return
 
-        _ui.update { it.copy(phase = AgentUiState.Phase.Connecting, error = null, info = null) }
+        _ui.update { it.copy(phase = AgentUiState.Phase.Connecting, error = null, info = null, summaryTruncated = false) }
         viewModelScope.launch {
             try {
                 val session = sessionStore.get(current.id)
@@ -2268,7 +2277,11 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
                         currentActivity = null,
                         info = if (ev.toolCallCount > 0)
                             Strings.agentTurnDoneToolCount.format(ev.toolCallCount)
-                        else null
+                        else null,
+                        // Not a notice: the turn DID finish, but its summary is known to be
+                        // incomplete, and the snackbar above is consumed immediately. Keep
+                        // it in its own field so it survives that dismissal.
+                        summaryTruncated = ev.summaryTruncated
                     )
                 }
                 // The service finalized the message; refresh title from the persisted session.
@@ -2545,6 +2558,9 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
                 appChangesExpanded = if (sessionChanged) false else it.appChangesExpanded,
 
                 previewFilePath = if (sessionChanged) null else it.previewFilePath,
+                // A truncation warning describes the turn of the session it happened in;
+                // carrying it into the next session would blame the wrong conversation.
+                summaryTruncated = if (sessionChanged) false else it.summaryTruncated,
                 drawerOpen = if (sessionChanged) false else it.drawerOpen
             )
         }

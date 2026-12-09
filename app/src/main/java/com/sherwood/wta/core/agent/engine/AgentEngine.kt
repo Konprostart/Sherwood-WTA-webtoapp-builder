@@ -67,6 +67,10 @@ class AgentEngine(
         val accText = StringBuilder()
         val maxContinuations = 3
         var rateLimitRetries = 0
+        // TURN-level, not per-iteration: once the LENGTH continuation budget is spent the
+        // summary handed back to the user is known to be cut off for the rest of this
+        // turn, including every later tool round that still ends with Completed.
+        var summaryTruncated = false
 
         try {
             for (turn in 1..input.maxTurns) {
@@ -308,7 +312,11 @@ class AgentEngine(
                 if (turnThinking.isNotEmpty()) send(AgentEvent.ThinkingTurnEnded)
 
                 if (finishReason == FinishReason.LENGTH && continuationCount >= maxContinuations) {
-                    send(AgentEvent.Notice(Strings.agentOutputTruncated))
+                    // Sticky for the whole turn. A transient snackbar here used to be the
+                    // only trace and it was routinely overwritten by the very Completed
+                    // event that followed, so the UI showed an ordinary successful turn
+                    // while the transcript was silently cut short.
+                    summaryTruncated = true
                 }
 
                 // Keep the raw (pre-sanitised) arguments per call: a truncated
@@ -340,7 +348,8 @@ class AgentEngine(
                         summary = turnText.toString().trim()
                             .ifEmpty { accText.toString().trim() }
                             .ifEmpty { Strings.agentEmptyResponse },
-                        toolCallCount = totalToolCalls
+                        toolCallCount = totalToolCalls,
+                        summaryTruncated = summaryTruncated
                     ))
                     return@channelFlow
                 }
@@ -366,7 +375,8 @@ class AgentEngine(
                                 send(AgentEvent.PlanReviewRequired(result.planReviewPath))
                                 send(AgentEvent.Completed(
                                     summary = accText.toString().trim().ifEmpty { "Plan submitted for review." },
-                                    toolCallCount = totalToolCalls
+                                    toolCallCount = totalToolCalls,
+                                    summaryTruncated = summaryTruncated
                                 ))
                                 return@channelFlow
                             }
@@ -388,7 +398,8 @@ class AgentEngine(
                                 send(AgentEvent.PlanReviewRequired(result.planReviewPath))
                                 send(AgentEvent.Completed(
                                     summary = accText.toString().trim().ifEmpty { "Plan submitted for review." },
-                                    toolCallCount = totalToolCalls
+                                    toolCallCount = totalToolCalls,
+                                    summaryTruncated = summaryTruncated
                                 ))
                                 return@channelFlow
                             }
@@ -401,7 +412,8 @@ class AgentEngine(
 
             send(AgentEvent.Completed(
                 summary = accText.toString().trim().ifEmpty { "(reached max turns)" },
-                toolCallCount = totalToolCalls
+                toolCallCount = totalToolCalls,
+                summaryTruncated = summaryTruncated
             ))
         } catch (e: AgentAbortedException) {
             send(AgentEvent.Aborted)
