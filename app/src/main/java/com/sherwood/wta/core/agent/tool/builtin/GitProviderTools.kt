@@ -29,6 +29,18 @@ import com.sherwood.wta.core.studio.git.GitRunJob
 
 private fun repoRef(owner: String, repo: String) = GitRepoRef(owner = owner, name = repo)
 
+/**
+ * Resolves the host connection for a tool call.
+ *
+ * Production instances pass no [override] and go through [resolveGitConnection], which reads
+ * the app's stored settings and authenticates the token. Tests pass a connection built from
+ * a fake provider so no setting, credential or network request is involved. There is no
+ * mutable global here on purpose: the seam is per instance and cannot leak between tests.
+ */
+private suspend fun ToolContext.gitConnection(
+    override: (suspend (ToolContext) -> GitConnection)?
+): GitConnection = if (override != null) override(this) else resolveGitConnection(this)
+
 /** Resolves owner/repo from the argument or the repository Studio is pointed at. */
 private fun resolveRepo(
     args: JsonObject,
@@ -489,7 +501,10 @@ class GitWorkflowDispatchTool : Tool {
 
 // ---------------------------------------------------------------- artifacts
 
-class GitArtifactsTool : Tool {
+class GitArtifactsTool(
+    /** Test seam: production uses the default and resolves from app settings. */
+    private val connectionOverride: (suspend (ToolContext) -> GitConnection)? = null
+) : Tool {
     override val name = "GitArtifacts"
 
     override val description = """
@@ -516,7 +531,7 @@ class GitArtifactsTool : Tool {
     }
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
-        val connection = resolveGitConnection(ctx)
+        val connection = ctx.gitConnection(connectionOverride)
         if (!connection.hasToken) return ToolResult.ok(notConnectedMessage(connection))
         connection.failure?.let { return ToolResult.error("GitArtifacts: $it") }
         val provider = connection.provider
@@ -634,7 +649,10 @@ private fun formatBytes(bytes: Long): String = when {
 
 // ---------------------------------------------------------------- workflow wait
 
-class GitWorkflowWaitTool : Tool {
+class GitWorkflowWaitTool(
+    /** Test seam: production uses the default and resolves from app settings. */
+    private val connectionOverride: (suspend (ToolContext) -> GitConnection)? = null
+) : Tool {
     override val name = "GitWorkflowWait"
 
     override val description = """
@@ -658,7 +676,7 @@ class GitWorkflowWaitTool : Tool {
         args.get("runId")?.asLong?.let { "Waiting for run $it" }
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
-        val connection = resolveGitConnection(ctx)
+        val connection = ctx.gitConnection(connectionOverride)
         if (!connection.hasToken) return ToolResult.ok(notConnectedMessage(connection))
         connection.failure?.let { return ToolResult.error("GitWorkflowWait: $it") }
         val provider = connection.provider
@@ -743,7 +761,10 @@ class GitWorkflowWaitTool : Tool {
 
 // ---------------------------------------------------------------- checks
 
-class GitPullRequestChecksTool : Tool {
+class GitPullRequestChecksTool(
+    /** Test seam: production uses the default and resolves from app settings. */
+    private val connectionOverride: (suspend (ToolContext) -> GitConnection)? = null
+) : Tool {
     override val name = "GitPullRequestChecks"
 
     override val description = """
@@ -764,7 +785,7 @@ class GitPullRequestChecksTool : Tool {
     override fun activityDescription(args: JsonObject): String? = "Reading CI checks"
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
-        val connection = resolveGitConnection(ctx)
+        val connection = ctx.gitConnection(connectionOverride)
         if (!connection.hasToken) return ToolResult.ok(notConnectedMessage(connection))
         connection.failure?.let { return ToolResult.error("GitPullRequestChecks: $it") }
         val provider = connection.provider
