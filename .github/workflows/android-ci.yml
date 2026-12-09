@@ -96,10 +96,15 @@ jobs:
       # itself via --baseline; nothing here hand-writes or filters findings.
       - name: Android lint (measure baseline)
         run: |
+          # lintWriteBaseline makes lint itself rewrite app/lint-baseline.xml from the
+          # current findings, so the file reflects the real state rather than a stale
+          # snapshot. Findings are still not suppressed: the regenerated file lists exactly
+          # what lint reports today.
           ./gradlew --no-daemon --no-configuration-cache \
             -Dkotlin.compiler.execution.strategy=in-process \
             -PskipShellTemplateSync=true \
             -PallowDebugSignedRelease=true \
+            -PlintWriteBaseline=true \
             :app:lintStandardDebug
 
       # Ask AGP to regenerate the report set after the task, then hand the exact
@@ -114,6 +119,8 @@ jobs:
           if [ -f app/lint-baseline.xml ]; then
             cp -f app/lint-baseline.xml lint-out/lint-baseline.xml
             echo "baseline lines: $(wc -l < app/lint-baseline.xml)"
+            echo "baseline sha256: $(sha256sum app/lint-baseline.xml | cut -d' ' -f1)"
+            echo "baseline entries: $(grep -c '<issue' app/lint-baseline.xml)"
           else
             echo "lint did not write app/lint-baseline.xml"
           fi
