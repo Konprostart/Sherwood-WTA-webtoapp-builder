@@ -501,7 +501,7 @@ class GitWorkflowDispatchTool : Tool {
 
 // ---------------------------------------------------------------- artifacts
 
-class GitArtifactsTool(
+class GitArtifactsTool internal constructor(
     /** Test seam: production uses the default and resolves from app settings. */
     private val connectionOverride: (suspend (ToolContext) -> GitConnection)? = null
 ) : Tool {
@@ -649,7 +649,7 @@ private fun formatBytes(bytes: Long): String = when {
 
 // ---------------------------------------------------------------- workflow wait
 
-class GitWorkflowWaitTool(
+class GitWorkflowWaitTool internal constructor(
     /** Test seam: production uses the default and resolves from app settings. */
     private val connectionOverride: (suspend (ToolContext) -> GitConnection)? = null
 ) : Tool {
@@ -761,7 +761,7 @@ class GitWorkflowWaitTool(
 
 // ---------------------------------------------------------------- checks
 
-class GitPullRequestChecksTool(
+class GitPullRequestChecksTool internal constructor(
     /** Test seam: production uses the default and resolves from app settings. */
     private val connectionOverride: (suspend (ToolContext) -> GitConnection)? = null
 ) : Tool {
