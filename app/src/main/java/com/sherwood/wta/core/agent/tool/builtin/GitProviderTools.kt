@@ -560,8 +560,7 @@ class GitArtifactsTool : Tool {
 
         // The destination is a fixed, app-controlled subfolder: the artifact name is used
         // only as a file name inside it, never as a path.
-        val safeName = artifact.name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
-            .ifBlank { "artifact" }
+        val safeName = safeArtifactFileName(artifact.name)
         val relativeDir = "artifacts/$runId"
         val relativePath = "$relativeDir/$safeName"
         val resolved = ctx.fileManager.resolveSafe(ctx.sessionId, relativePath)
@@ -606,6 +605,25 @@ class GitArtifactsTool : Tool {
                 "to '$relativePath' in this chat's working folder."
         )
     }
+}
+
+/**
+ * Turns a host-supplied artifact name into a plain file name.
+ *
+ * The result is used as one path segment under a fixed `artifacts/<runId>/` directory, and
+ * the caller still canonical-checks the result. This is not a substitute for that check but
+ * it removes the traversal shapes before they reach a path at all: a name like
+ * `../../etc/passwd` becomes `_.._.._etc_passwd`, and any run of dots is collapsed so
+ * neither `..` nor `...` survives. Ordinary names (`logs`, `app-debug.apk`) are unchanged.
+ */
+internal fun safeArtifactFileName(raw: String): String {
+    val replaced = raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    // Collapse any run of two or more dots: `..` is the traversal token, longer runs are
+    // only ever cosmetic in an artifact name.
+    val collapsed = replaced.replace(Regex("\.{2,}"), "_")
+    // A leading dot would make the destination hidden; a leading/trailing underscore is safe.
+    val trimmed = collapsed.trimStart('.').take(120)
+    return trimmed.ifBlank { "artifact" }
 }
 
 private fun formatBytes(bytes: Long): String = when {

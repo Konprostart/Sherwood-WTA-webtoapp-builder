@@ -46,8 +46,9 @@ class GitArtifactAndWorkflowToolsTest {
     fun `the wait tool never dispatches`() {
         val description = GitWorkflowWaitTool().description
 
-        assertThat(description).contains("already dispatched")
-        assertThat(description).contains("never starts a run")
+        // The wording wraps across a line break in the production string.
+        assertThat(description.replace(Regex("\\s+"), " ")).contains("never starts a run")
+        assertThat(description).contains("ALREADY DISPATCHED")
     }
 
     @Test
@@ -61,13 +62,70 @@ class GitArtifactAndWorkflowToolsTest {
         ).containsExactly("GitArtifacts", "GitWorkflowWait", "GitPullRequestChecks")
     }
 
+    // ------------------------------------------------------------ artifact file names
+
     @Test
-    fun `artifact names are sanitised to a plain file name`() {
-        // The server names the artifact; the destination must never become a path.
-        val sanitised = "logs/report ../../etc".replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
+    fun `ordinary artifact names are preserved`() {
+        assertThat(safeArtifactFileName("app-debug.apk")).isEqualTo("app-debug.apk")
+        assertThat(safeArtifactFileName("logs")).isEqualTo("logs")
+        assertThat(safeArtifactFileName("release-2.15.7.aab")).isEqualTo("release-2.15.7.aab")
+    }
+
+    @Test
+    fun `forward-slash traversal is neutralised`() {
+        val sanitised = safeArtifactFileName("../../etc/passwd")
 
         assertThat(sanitised).doesNotContain("/")
         assertThat(sanitised).doesNotContain("..")
+    }
+
+    @Test
+    fun `backslash traversal is neutralised`() {
+        val sanitised = safeArtifactFileName("..\\..\\windows\\system32")
+
+        assertThat(sanitised).doesNotContain("\\")
+        assertThat(sanitised).doesNotContain("..")
+    }
+
+    @Test
+    fun `a bare double-dot segment is neutralised`() {
+        assertThat(safeArtifactFileName("..")).doesNotContain("..")
+        assertThat(safeArtifactFileName("...")).doesNotContain("..")
+    }
+
+    @Test
+    fun `nested traversal in the middle is neutralised`() {
+        val sanitised = safeArtifactFileName("logs/report ../../etc")
+
+        assertThat(sanitised).doesNotContain("/")
+        assertThat(sanitised).doesNotContain("..")
+    }
+
+    @Test
+    fun `a leading dot cannot hide the file`() {
+        assertThat(safeArtifactFileName(".hidden")).startsWith("h")
+        assertThat(safeArtifactFileName("..hidden")).doesNotContain("..")
+    }
+
+    @Test
+    fun `an unusable name falls back instead of producing an empty path`() {
+        assertThat(safeArtifactFileName("")).isEqualTo("artifact")
+        assertThat(safeArtifactFileName("...")).isNotEmpty()
+    }
+
+    @Test
+    fun `the sanitiser never yields a path separator or traversal token`() {
+        val hostile = listOf(
+            "../../etc/passwd", "..\\..\\x", ".", "..", "....", "a/../../b", "/etc/passwd",
+            "C:\\Windows\\system32", "logs/../secret", "%2e%2e/secret"
+        )
+        hostile.forEach { raw ->
+            val safe = safeArtifactFileName(raw)
+            assertThat(safe).doesNotContain("/")
+            assertThat(safe).doesNotContain("\\")
+            assertThat(safe).doesNotContain("..")
+            assertThat(safe).isNotEmpty()
+        }
     }
 
     @Test
