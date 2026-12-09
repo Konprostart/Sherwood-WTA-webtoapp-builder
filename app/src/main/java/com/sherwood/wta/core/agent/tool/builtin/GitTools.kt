@@ -6,6 +6,9 @@ import com.sherwood.wta.core.agent.files.ProjectFileManager
 import com.sherwood.wta.core.agent.tool.Tool
 import com.sherwood.wta.core.agent.tool.ToolContext
 import com.sherwood.wta.core.agent.tool.ToolResult
+import com.sherwood.wta.core.frontend.RepoBridgeMetadata
+import com.sherwood.wta.core.frontend.RepoBridgeMetadataStore
+import com.sherwood.wta.core.logging.AppLogger
 import com.sherwood.wta.core.studio.EndpointSettingsStore
 import com.sherwood.wta.core.studio.StudioSettingsStore
 import com.sherwood.wta.core.studio.WorkspaceService
@@ -390,11 +393,57 @@ class GitImportRepositoryTool : Tool {
         }
 
         val stats = withContext(Dispatchers.IO) {
-            copyIntoSession(ctx.fileManager, ctx.sessionId, source, folder)
+            copyIntoSession(ctx.fileManager, ctx.sessionId, source.root, folder)
         }
         if (stats.files == 0) {
             return ToolResult.error(
                 "GitImportRepository: $owner/$repo@$branch produced no readable files."
+            )
+        }
+
+        // The provenance record is what GitOpenChangeRequest reads to know which repository
+        // the folder belongs to and which commit the diff is taken against. Copying files
+        // without it produced a folder the push tool refused, so the import is only
+        // successful once the record is on disk AND reads back valid.
+        val folderDir = ctx.fileManager.resolveSafe(ctx.sessionId, folder)
+            ?: return ToolResult.error(
+                "GitImportRepository: '$folder' is not a folder inside this chat's " +
+                    "working folder."
+            )
+        val metadata = RepoBridgeMetadata(
+            provider = connection.providerId.storageId,
+            host = connection.baseUrl,
+            owner = owner,
+            repo = repo,
+            ref = branch,
+            baseSha = source.baseSha
+        )
+        val metadataStore = RepoBridgeMetadataStore()
+        val written = withContext(Dispatchers.IO) {
+            runCatching { metadataStore.write(folderDir, metadata) }.getOrNull()
+        } ?: return ToolResult.error(
+            "GitImportRepository: imported $owner/$repo@$branch but could not write " +
+                "${RepoBridgeMetadataStore.FILE_NAME} into '$folder', so the folder cannot " +
+                "be pushed. The files are present; fix the folder and re-import."
+        )
+        val readBack = withContext(Dispatchers.IO) { metadataStore.read(folderDir) }
+        if (readBack == null ||
+            !readBack.owner.equals(owner, ignoreCase = true) ||
+            !readBack.repo.equals(repo, ignoreCase = true) ||
+            readBack.ref != branch ||
+            readBack.providerId != connection.providerId
+        ) {
+            return ToolResult.error(
+                "GitImportRepository: ${RepoBridgeMetadataStore.FILE_NAME} in '$folder' " +
+                    "did not read back as $owner/$repo@$branch, so the folder cannot be " +
+                    "pushed safely. Re-import after removing the folder."
+            )
+        }
+        if (source.baseSha == null) {
+            // Not an error, but the push cannot fast-forward without a base commit.
+            AppLogger.w(
+                "GitImportRepository",
+                "Imported $owner/$repo@$branch without a resolved base commit"
             )
         }
 
@@ -439,7 +488,7 @@ class GitImportRepositoryTool : Tool {
         repo: String,
         branch: String,
         providerId: GitProviderId
-    ): Result<File> {
+    ): Result<ImportedSource> {
         val existing = runCatching { workspace.importedProjects(owner, repo) }
             .getOrDefault(emptyList())
             .firstOrNull { dir ->
@@ -447,13 +496,33 @@ class GitImportRepositoryTool : Tool {
                 // A same-named repository on another host is a different project.
                 metadata.providerId == providerId && metadata.ref == branch
             }
-        if (existing != null) return Result.success(existing)
+        if (existing != null) {
+            // A Studio working copy already carries its own metadata; keep its base sha.
+            return Result.success(
+                ImportedSource(
+                    root = existing,
+                    baseSha = runCatching { workspace.metadata(existing)?.baseSha }.getOrNull()
+                )
+            )
+        }
 
         return workspace.clone(owner, repo, branch).mapCatching { fetched ->
-            File(fetched.localPath)
+            ImportedSource(root = File(fetched.localPath), baseSha = fetched.baseSha)
         }
     }
 }
+
+/**
+ * The fetched tree plus the commit it came from.
+ *
+ * [baseSha] is what a later push must fast-forward from; it is null when the host could
+ * not resolve the branch head (offline import, rate limit, no token). A null base is a
+ * legitimate state the metadata records explicitly, not a failure.
+ */
+internal class ImportedSource(
+    val root: File,
+    val baseSha: String?
+)
 
 /** What one repository copy produced. */
 internal class ImportStats {

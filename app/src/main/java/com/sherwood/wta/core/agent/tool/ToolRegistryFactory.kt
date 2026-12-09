@@ -41,6 +41,11 @@ import com.sherwood.wta.core.agent.tool.builtin.GitImportRepositoryTool
 import com.sherwood.wta.core.agent.tool.builtin.GitListRepositoriesTool
 import com.sherwood.wta.core.agent.tool.builtin.GitOpenChangeRequestTool
 import com.sherwood.wta.core.agent.tool.builtin.GitStatusTool
+import com.sherwood.wta.core.agent.tool.builtin.GitMergePullRequestTool
+import com.sherwood.wta.core.agent.tool.builtin.GitPullRequestsTool
+import com.sherwood.wta.core.agent.tool.builtin.GitWorkflowDispatchTool
+import com.sherwood.wta.core.agent.tool.builtin.GitWorkflowLogsTool
+import com.sherwood.wta.core.agent.tool.builtin.GitWorkflowRunsTool
 import com.sherwood.wta.core.agent.tool.builtin.ListInstalledAppsTool
 import com.sherwood.wta.core.agent.tool.builtin.ListAppsTool
 import com.sherwood.wta.core.agent.tool.builtin.ListFilesTool
@@ -162,6 +167,12 @@ class ToolRegistryFactory(
         GitCreateRepositoryTool(),
         GitImportRepositoryTool(),
         GitOpenChangeRequestTool(),
+        // Provider-level read/CI tools over the same GitProvider the Studio tabs use.
+        GitPullRequestsTool(),
+        GitMergePullRequestTool(),
+        GitWorkflowRunsTool(),
+        GitWorkflowLogsTool(),
+        GitWorkflowDispatchTool(),
         PreviewTool(),
     )
 
