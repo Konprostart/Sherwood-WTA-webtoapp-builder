@@ -2,7 +2,9 @@ package com.sherwood.wta.core.agent.mcp
 
 import android.content.Context
 import com.google.gson.JsonObject
+import com.sherwood.wta.core.agent.AgentPrefs
 import com.sherwood.wta.core.agent.files.ProjectFileManager
+import com.sherwood.wta.core.agent.permission.AgentApprovalMode
 import com.sherwood.wta.core.agent.permission.PermissionChecker
 import com.sherwood.wta.core.agent.permission.PermissionDecision
 import com.sherwood.wta.core.agent.permission.PermissionPrompter
@@ -19,6 +21,11 @@ import com.sherwood.wta.data.model.AiProvider
 import com.sherwood.wta.data.model.ApiKeyConfig
 import com.sherwood.wta.data.model.SavedModel
 import com.sherwood.wta.data.repository.WebAppRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,7 +44,20 @@ object HostMcpController {
     private const val TAG = "HostMcp"
 
     val prompter = PermissionPrompter()
-    private val checker = PermissionChecker(prompter)
+
+    /**
+     * The gate for MCP tool calls.
+     *
+     * Deliberately its own checker AND its own [prompter]: an MCP approval request must
+     * never be answered by, or compete with, the main agent's dialog. What it must NOT do
+     * is keep its own idea of the user's level — a second opinion that silently disagrees
+     * with the composer selector. [bindApprovalMode] is the only way it changes, fed from
+     * the same persisted preference the agent reads.
+     */
+    internal val checker = PermissionChecker(prompter)
+
+    /** Mirrors the approval mode into [checker]; null means MCP is not running. */
+    private var approvalModeJob: Job? = null
 
     private val lifecycle = Mutex()
     private var server: LoopbackHttpServer? = null
@@ -85,6 +105,9 @@ object HostMcpController {
             }
             server = started
             _status.value = Status.Running(started.boundPort)
+            // Follow the persisted level for as long as the server runs, so a change made
+            // in the composer takes effect on the next MCP call without a restart.
+            bindApprovalMode(context.applicationContext)
             AppLogger.i(TAG, "listening on 127.0.0.1:${started.boundPort}")
         }
     }
@@ -94,10 +117,45 @@ object HostMcpController {
     }
 
     private fun stopLocked() {
+        approvalModeJob?.cancel()
+        approvalModeJob = null
         server?.stop()
         server = null
         _status.value = Status.Stopped
     }
+
+    /**
+     * Keeps [checker] on the user's persisted level.
+     *
+     * Collection starts inside [apply] (under the lifecycle mutex) and is cancelled by
+     * [stopLocked], so stopping and restarting cannot stack collectors. The flow emits the
+     * stored value immediately, which is what makes the level correct before the first MCP
+     * call — and the same rule the agent applies is repeated here: a level change drops
+     * grants earned under the previous level, so tightening the level actually tightens it.
+     *
+     * A fresh [AgentPrefs] per binding is intentional; it is a thin wrapper over the shared
+     * DataStore and holds no state of its own.
+     */
+    internal fun bindApprovalMode(context: Context, scope: CoroutineScope? = null) {
+        approvalModeJob?.cancel()
+        val target = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        approvalModeJob = target.launch {
+            AgentPrefs(context).approvalModeFlow.collect { mode ->
+                applyApprovalMode(mode)
+            }
+        }
+    }
+
+    /** Applies a level the way the main agent does; separated so tests can drive it. */
+    internal fun applyApprovalMode(mode: AgentApprovalMode) {
+        if (checker.approvalMode == mode) return
+        checker.setApprovalMode(mode)
+        // A grant earned at a different level must not survive the change.
+        checker.clearRememberedGrants()
+    }
+
+    /** TEST-ONLY: whether a mode collector is still bound (catches leaked collectors). */
+    internal val approvalModeActiveForTest: Boolean get() = approvalModeJob?.isActive == true
 
     /**
      * Copy-paste MCP client config. The server key defaults to the legacy
