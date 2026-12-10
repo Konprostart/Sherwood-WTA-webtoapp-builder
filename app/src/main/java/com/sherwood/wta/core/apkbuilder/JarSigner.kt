@@ -436,9 +436,27 @@ class JarSigner(private val context: Context) {
                 keypassFile.readText().trim().toCharArray()
             } else null
 
-            loadPkcs12(customFile, storePassword, persistedAlias, keyPassword)
+            loadPkcs12(customFile, storePassword, persistedAlias, keyPassword).also { loaded ->
+                // loadPkcs12 reports an unopenable keystore by returning false — a wrong
+                // password surfaces as a null KeyStore, not an exception — so the catch
+                // below never runs for the common case. Record the refusal here or the
+                // caller's initError guard stays empty and the automatic keystore is
+                // created, signing with a different certificate than the user's.
+                if (!loaded) {
+                    initError = "Existing signing keystore cannot be opened with the stored " +
+                        "password. Refusing to sign with a different identity. Re-import the " +
+                        "keystore together with its current password."
+                    AppLogger.e(
+                        TAG,
+                        "Custom keystore ${customFile.absolutePath} could not be opened; " +
+                            "refusing to fall back to another signing identity"
+                    )
+                }
+            }
         } catch (e: Exception) {
             AppLogger.w(TAG, "Failed to load custom PKCS12", e)
+            initError = "Existing signing keystore could not be read. Refusing to sign with " +
+                "a different identity. Re-import the keystore together with its current password."
             false
         }
     }
