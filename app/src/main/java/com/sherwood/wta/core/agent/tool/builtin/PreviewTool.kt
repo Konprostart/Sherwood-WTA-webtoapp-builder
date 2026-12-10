@@ -129,6 +129,7 @@ class PreviewTool : Tool {
                 toolCallId = "preview-${System.nanoTime()}",
                 toolName = name,
                 activity = "Run a script in the live preview",
+                sessionId = ctx.sessionId,
                 argsPreview = mapOf("script" to script.take(200))
             )
         )

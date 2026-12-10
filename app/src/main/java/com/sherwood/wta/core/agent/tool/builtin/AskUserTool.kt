@@ -83,7 +83,11 @@ class AskUserTool : Tool {
         }
         if (parsed.isEmpty()) return ToolResult.error("AskUserQuestion: no valid questions.")
 
-        val req = ChoiceRequest(id = "ask-${UUID.randomUUID()}", questions = parsed)
+        val req = ChoiceRequest(
+            id = "ask-${UUID.randomUUID()}",
+            sessionId = ctx.sessionId,
+            questions = parsed
+        )
         return when (val resp = ctx.prompter.askChoice(req)) {
             is ChoiceResponse.Cancelled -> ToolResult.error("User dismissed the question.")
             is ChoiceResponse.Answered -> {

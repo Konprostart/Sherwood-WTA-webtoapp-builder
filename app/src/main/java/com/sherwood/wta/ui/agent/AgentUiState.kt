@@ -254,3 +254,20 @@ data class ProviderGroup(
 
     val models: List<ModelChoice>
 )
+
+/**
+ * The approval surfaces that belong to ONE agent session and must never be shown in
+ * another: an open plan-review card, an open permission dialog and an open choice sheet.
+ *
+ * Switching sessions used to leave these untouched, so a prompt created by the session
+ * being left behind stayed on screen after the switch — and answering it would have been
+ * read against a run that is no longer the one the user is looking at.
+ *
+ * This is deliberately pure: it clears UI fields only. It does not answer, approve,
+ * deny or cancel anything, so no tool is executed as a side effect of dropping a stale
+ * dialog. The engine side keeps its own state; a switched-away request still settles on
+ * its own timeout exactly as it did before.
+ */
+internal fun AgentUiState.withoutForeignApprovalState(): AgentUiState =
+    if (pendingPlanReview == null && pendingPermission == null && pendingChoice == null) this
+    else copy(pendingPlanReview = null, pendingPermission = null, pendingChoice = null)

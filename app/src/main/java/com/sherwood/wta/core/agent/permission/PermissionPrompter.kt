@@ -49,6 +49,46 @@ class PermissionPrompter {
         responseChannel.trySend(toolCallId to response)
     }
 
+    /**
+     * Drops queued requests/choices that belong to any session other than [sessionId].
+     *
+     * A CHANNEL buffers, so a request emitted while no UI collector was attached is
+     * replayed into whichever collector attaches next. After a session switch that would
+     * show a prompt belonging to the previous session — and answering it would settle a
+     * run the user is no longer looking at. Discarding here is safe: the discarded entry
+     * is never answered, never executed, and its tool call still expires on the existing
+     * [PROMPT_TIMEOUT_MS] deny path, exactly as if the UI had never shown it.
+     *
+     * Non-blocking and idempotent: `tryReceive` drains what is buffered right now and
+     * returns immediately when the channels are empty.
+     */
+    fun discardPendingFor(sessionId: String) {
+        // Drain what is buffered now, then put back the entries that belong to the
+        // session being attached, in their original order. Re-sending mid-loop would
+        // reorder them behind later entries and could spin on a head that never matches.
+        val keepRequests = mutableListOf<PermissionRequest>()
+        var droppedRequests = 0
+        while (true) {
+            val req = requestChannel.tryReceive().getOrNull() ?: break
+            if (req.sessionId == sessionId) keepRequests += req else droppedRequests++
+        }
+        keepRequests.forEach { requestChannel.trySend(it) }
+        if (droppedRequests > 0) {
+            AppLogger.i(TAG, "dropped $droppedRequests permission request(s) not for session '$sessionId'")
+        }
+
+        val keepChoices = mutableListOf<ChoiceRequest>()
+        var droppedChoices = 0
+        while (true) {
+            val req = choiceChannel.tryReceive().getOrNull() ?: break
+            if (req.sessionId == sessionId) keepChoices += req else droppedChoices++
+        }
+        keepChoices.forEach { choiceChannel.trySend(it) }
+        if (droppedChoices > 0) {
+            AppLogger.i(TAG, "dropped $droppedChoices choice request(s) not for session '$sessionId'")
+        }
+    }
+
     suspend fun askChoice(req: ChoiceRequest): ChoiceResponse = singleFlight.withLock {
         choiceChannel.send(req)
         // Same rationale as request(): if the choice sheet is never shown or answered,
@@ -70,6 +110,30 @@ class PermissionPrompter {
         choiceResponseChannel.trySend(requestId to response)
     }
 
+    /**
+     * TEST-ONLY hook: queues a request exactly as [request] would, without suspending for
+     * an answer. Production code never calls this; it exists so the stale-request cleanup
+     * can be exercised without parking a coroutine on the ten-minute prompt timeout.
+     */
+    internal fun enqueueForTest(req: PermissionRequest) {
+        requestChannel.trySend(req)
+    }
+
+    /** TEST-ONLY hook mirroring [enqueueForTest] for the choice sheet. */
+    internal fun enqueueChoiceForTest(req: ChoiceRequest) {
+        choiceChannel.trySend(req)
+    }
+
+    /**
+     * TEST-ONLY, non-destructive: whether nothing is currently queued for delivery.
+     * Deliberately not a Flow probe — collecting `requests` CONSUMES the entry, which
+     * would make an "is it empty?" assertion remove the very thing it checks.
+     */
+    internal val requestsNotQueued: Boolean get() = requestChannel.isEmpty
+
+    /** TEST-ONLY counterpart of [requestsNotQueued] for the choice channel. */
+    internal val choicesNotQueued: Boolean get() = choiceChannel.isEmpty
+
     companion object {
         private const val TAG = "PermissionPrompter"
         // 10 minutes — generous enough for a user who steps away, but finite so a lost
@@ -80,6 +144,8 @@ class PermissionPrompter {
 
 data class ChoiceRequest(
     val id: String,
+    /** The agent session that asked; the UI drops a sheet from any other session. */
+    val sessionId: String,
     val questions: List<Question>
 ) {
     data class Question(

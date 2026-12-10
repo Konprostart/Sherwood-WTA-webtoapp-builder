@@ -1991,13 +1991,20 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
         permissionCollectionJob?.cancel()
         permissionCollectionJob = viewModelScope.launch {
             service?.permissionPrompter?.requests?.collect { req ->
-                _ui.update { it.copy(pendingPermission = req) }
+                // Only a prompt from the session the service is actually running belongs
+                // on screen. The service snapshot is set synchronously in start() before
+                // the turn job exists, so a legitimately-first request always matches.
+                if (isRequestForActiveSession(req.sessionId)) {
+                    _ui.update { it.copy(pendingPermission = req) }
+                }
             }
         }
         choiceCollectionJob?.cancel()
         choiceCollectionJob = viewModelScope.launch {
             service?.permissionPrompter?.choices?.collect { req ->
-                _ui.update { it.copy(pendingChoice = req) }
+                if (isRequestForActiveSession(req.sessionId)) {
+                    _ui.update { it.copy(pendingChoice = req) }
+                }
             }
         }
         // Track the service's active-turn draft id so the UI can hide the in-flight
@@ -2506,9 +2513,39 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
         else -> "%.1fGB".format(bytes / (1024.0 * 1024 * 1024))
     }
 
+    /**
+     * Whether a prompt belongs on screen right now.
+     *
+     * The authority is the service's live turn snapshot (`AgentService.currentSessionId`
+     * exposed as `activeTurn.sessionId`), not the UI's `currentSession`: the snapshot is
+     * written synchronously at the top of `AgentService.start()`, BEFORE the turn job is
+     * launched, so the first genuine request of a turn always agrees with it. Falling back
+     * to the UI session covers the window before any turn has started.
+     *
+     * A mismatch means the request belongs to some other session. It is dropped from the
+     * UI only — never answered, approved, denied or executed; it still expires through the
+     * prompter's existing timeout.
+     */
+    private fun isRequestForActiveSession(requestSessionId: String): Boolean {
+        val serviceSession = service?.activeTurn?.value?.sessionId
+        val current = serviceSession ?: _ui.value.currentSession?.id
+        return current == null || current == requestSessionId
+    }
+
     private suspend fun attachSession(id: String) {
         if (streamingSessionId != null && streamingSessionId != id) {
             cancelTurn()
+        }
+        // Drop any approval dialog or plan review that belonged to the session we are
+        // leaving. Neither is part of the destination session, and a leftover prompt
+        // would otherwise be answered against a run that is no longer the one on screen.
+        // Clearing the state only removes the DIALOG; it never answers the request, so
+        // no tool is approved, denied or executed as a side effect.
+        if (_ui.value.currentSession?.id != id) {
+            _ui.update { it.withoutForeignApprovalState() }
+            // Also clear anything the prompter still has buffered for the session we are
+            // leaving, or a collector recreated later would replay it here.
+            service?.permissionPrompter?.discardPendingFor(id)
         }
         val session = sessionStore.get(id) ?: return
         val checker = service?.permissionChecker

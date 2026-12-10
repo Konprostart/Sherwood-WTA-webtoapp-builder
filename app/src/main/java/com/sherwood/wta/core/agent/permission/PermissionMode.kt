@@ -16,6 +16,14 @@ data class PermissionRequest(
     val toolName: String,
     val activity: String?,
 
+    /**
+     * The agent session this request belongs to, taken from the run's ToolContext. The UI
+     * uses it to refuse a prompt that belongs to a session the user has switched away
+     * from: a request buffered while no collector was attached is otherwise replayed into
+     * whichever session happens to be on screen next.
+     */
+    val sessionId: String,
+
     val argsPreview: Map<String, String>,
 
     /**

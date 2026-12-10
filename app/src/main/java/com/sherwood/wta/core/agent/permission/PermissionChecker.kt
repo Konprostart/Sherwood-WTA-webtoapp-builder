@@ -167,6 +167,9 @@ class PermissionChecker(
             // and can throw on JSON null / wrong types — the permission prompt must not
             // be able to kill the run.
             activity = runCatching { tool.activityDescription(args) }.getOrNull(),
+            // The run's own session, not whatever the UI happens to be showing: a prompt
+            // that outlives a session switch must not be answered against the new one.
+            sessionId = ctx.sessionId,
             argsPreview = previewArgs(args),
             allowAlways = !freshApprovalRequired
         )
