@@ -394,7 +394,24 @@ class JarSigner(private val context: Context) {
         val customFile = File(context.filesDir, CUSTOM_PKCS12_FILE)
         val passwordFile = File(context.filesDir, CUSTOM_PASSWORD_FILE)
 
-        if (!customFile.exists() || !passwordFile.exists()) {
+        // No custom keystore at all: a fresh install is free to use the built-in identity.
+        if (!customFile.exists()) return false
+
+        if (!passwordFile.exists()) {
+            // The keystore IS the user's signing identity, and nothing else on disk can
+            // open it. Returning false here would let initializeKey() fall through to the
+            // automatic keystore and sign this build with a different certificate than the
+            // one users already update over — silently, because the fallback sets no error.
+            // A backup deliberately omits the password sidecar, so restoring onto a clean
+            // device lands exactly here. Refuse instead of substituting an identity.
+            initError = "Existing signing keystore is present but its password file is " +
+                "missing (${CUSTOM_PASSWORD_FILE}). Refusing to sign with a different " +
+                "identity. Re-import the keystore together with its password."
+            AppLogger.e(
+                TAG,
+                "Custom keystore ${customFile.absolutePath} has no password sidecar; " +
+                    "refusing to fall back to another signing identity"
+            )
             return false
         }
 
