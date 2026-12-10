@@ -222,7 +222,14 @@ interface GitProvider {
         ref: GitRepoRef,
         number: Int,
         commitTitle: String? = null,
-        method: String = "merge"
+        method: String = "merge",
+        /**
+         * The head commit that was reviewed. When given, the HOST rejects the merge unless
+         * the pull request still points at it, atomically with the merge itself — GitHub
+         * takes `sha`, Gitea `head_commit_id`, and both answer 409 when it has moved. This
+         * is the only check that closes the gap between reviewing and merging.
+         */
+        expectedHeadSha: String? = null
     ): GitResult<GitMergeResult>
 
     suspend fun checks(ref: GitRepoRef, revision: String): GitResult<GitCheckSummary>

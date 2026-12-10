@@ -167,11 +167,15 @@ class GitHubApiClient(
         repo: String,
         number: Int,
         commitTitle: String? = null,
-        mergeMethod: String = "merge"
+        mergeMethod: String = "merge",
+        expectedHeadSha: String? = null
     ): GitResult<GitHubMergeResult> {
         val payload = JsonObject().apply {
             addProperty("merge_method", mergeMethod)
             if (!commitTitle.isNullOrBlank()) addProperty("commit_title", commitTitle)
+            // The host refuses with 409 when the pull request no longer points at this
+            // commit, which is what makes the "reviewed, then merged" guarantee atomic.
+            expectedHeadSha?.takeIf { it.isNotBlank() }?.let { addProperty("sha", it) }
         }
         return sendJson(
             "PUT",

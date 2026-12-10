@@ -35,6 +35,7 @@ import com.sherwood.wta.core.studio.git.GitProviderLookup
 import com.sherwood.wta.core.studio.git.GitProviderRegistry
 import com.sherwood.wta.core.studio.git.GitRepoRef
 import com.sherwood.wta.core.studio.git.GitResult
+import com.sherwood.wta.core.studio.git.MergeGuard
 import com.sherwood.wta.core.studio.git.GitStudio
 import com.sherwood.wta.core.studio.git.GitBranch
 import com.sherwood.wta.core.studio.git.GitCheckSummary
@@ -220,10 +221,53 @@ internal fun StudioInboxTab(context: Context, snackbarHostState: SnackbarHostSta
                                                         return@WtaButton
                                                     }
                                                     scope.launch {
+                                                        // Merge exactly what was loaded and
+                                                        // shown, never what the row last
+                                                        // said. `detail` is the reviewed
+                                                        // snapshot; a fresh read below is
+                                                        // what decides, and the reviewed SHA
+                                                        // goes to the host for the atomic
+                                                        // check.
+                                                        val reviewed = detail?.details
+                                                        if (reviewed == null) {
+                                                            snackbarHostState.showSnackbar(
+                                                                Strings.studioConnectFailed
+                                                            )
+                                                            return@launch
+                                                        }
+                                                        val live = active.changeRequest(
+                                                            repoRef,
+                                                            pr.number
+                                                        ).valueOrNull()
+                                                        if (live == null) {
+                                                            snackbarHostState.showSnackbar(
+                                                                Strings.studioConnectFailed
+                                                            )
+                                                            return@launch
+                                                        }
+                                                        val refusal = MergeGuard.check(
+                                                            expected = MergeGuard.Expected(
+                                                                repository = repoRef,
+                                                                number = reviewed.pull.number,
+                                                                headRef = reviewed.pull.headRef,
+                                                                baseRef = reviewed.pull.baseRef,
+                                                                headSha = reviewed.headSha
+                                                            ),
+                                                            liveRepository = repoRef,
+                                                            livePull = live.pull,
+                                                            liveHeadSha = live.headSha
+                                                        )
+                                                        if (refusal != null) {
+                                                            snackbarHostState.showSnackbar(
+                                                                refusal.reason
+                                                            )
+                                                            return@launch
+                                                        }
                                                         when (
                                                             val result = active.mergeChangeRequest(
                                                                 repoRef,
-                                                                pr.number
+                                                                pr.number,
+                                                                expectedHeadSha = reviewed.headSha
                                                             )
                                                         ) {
                                                             is GitResult.Success ->

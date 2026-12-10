@@ -137,9 +137,10 @@ internal class GiteaProvider(
         ref: GitRepoRef,
         number: Int,
         commitTitle: String?,
-        method: String
+        method: String,
+        expectedHeadSha: String?
     ): GitResult<GitMergeResult> =
-        api.mergePullRequest(ref.owner, ref.name, number, commitTitle, method)
+        api.mergePullRequest(ref.owner, ref.name, number, commitTitle, method, expectedHeadSha)
 
     override suspend fun checks(ref: GitRepoRef, revision: String): GitResult<GitCheckSummary> =
         api.combinedStatus(ref.owner, ref.name, revision)

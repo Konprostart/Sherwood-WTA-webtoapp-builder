@@ -47,11 +47,30 @@ internal class FakeGitProvider(
     private val runFailures: Int = 0,
     private val failEverything: Boolean = false,
     /** Answer each provider.run() call from this queue; the last entry repeats. */
-    private val runSequence: List<GitPipelineRun> = emptyList()
+    private val runSequence: List<GitPipelineRun> = emptyList(),
+    /**
+     * Answers for successive changeRequest() reads, so a test can hand the tool a stale
+     * first read and a different second one — the "PR changed between inspection and
+     * merge" race the merge tool now refuses. The last entry repeats.
+     */
+    private val changeRequestSequence: List<GitResult<GitChangeRequestDetails>> = emptyList(),
+    /** Number of mergeChangeRequest() calls; proves a rejected merge never reached the host. */
+    private val mergeOutcome: GitResult<GitMergeResult> =
+        GitResult.Success(GitMergeResult(merged = true, sha = "mergesha1", message = null))
 ) : GitProvider {
 
     var runCallCount = 0
         private set
+
+    /** How many times the merge endpoint was actually called. */
+    var mergeCallCount = 0
+        private set
+
+    /** The reviewed SHA the host was asked to enforce, so tests can assert it was sent. */
+    var lastExpectedHeadSha: String? = null
+        private set
+
+    private var changeRequestReads = 0
 
     override val id: GitProviderId = GitProviderId.GITHUB
     override val baseUrl: String = "https://github.com"
@@ -101,6 +120,11 @@ internal class FakeGitProvider(
 
     override suspend fun changeRequest(ref: GitRepoRef, number: Int): GitResult<GitChangeRequestDetails> {
         if (failEverything) return GitResult.Failure(GitFailureKind.NETWORK, message = "boom")
+        if (changeRequestSequence.isNotEmpty()) {
+            val index = changeRequestReads.coerceAtMost(changeRequestSequence.lastIndex)
+            changeRequestReads++
+            return changeRequestSequence[index]
+        }
         val found = pullByNumber[number]
         return if (found != null) GitResult.Success(found)
         else GitResult.Failure(GitFailureKind.NOT_FOUND, message = "no pull request $number")
@@ -112,8 +136,13 @@ internal class FakeGitProvider(
         ref: GitRepoRef,
         number: Int,
         commitTitle: String?,
-        method: String
-    ): GitResult<GitMergeResult> = unsupported()
+        method: String,
+        expectedHeadSha: String?
+    ): GitResult<GitMergeResult> {
+        mergeCallCount++
+        lastExpectedHeadSha = expectedHeadSha
+        return mergeOutcome
+    }
 
     override suspend fun checks(ref: GitRepoRef, revision: String): GitResult<GitCheckSummary> {
         if (failEverything) return GitResult.Failure(GitFailureKind.UNAUTHORIZED, message = "bad token")

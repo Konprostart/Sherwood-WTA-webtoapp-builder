@@ -10,6 +10,7 @@ import com.sherwood.wta.core.studio.git.GitPipeline
 import com.sherwood.wta.core.studio.git.GitPipelineRun
 import com.sherwood.wta.core.studio.git.GitRepoRef
 import com.sherwood.wta.core.studio.git.GitResult
+import com.sherwood.wta.core.studio.git.MergeGuard
 import kotlinx.coroutines.ensureActive
 import com.sherwood.wta.core.studio.git.GitRunJob
 
@@ -126,6 +127,9 @@ class GitPullRequestsTool : Tool {
                     val pull = details.pull
                     appendLine("#${pull.number} ${pull.title}")
                     appendLine("State: ${pull.state}  Head: ${pull.headRef} -> ${pull.baseRef}")
+                    // The merge tool requires the reviewed head commit; without printing it
+                    // here the agent has no way to supply a truthful expectHeadSha.
+                    appendLine("Head SHA: ${details.headSha}")
                     appendLine("Author: ${pull.author}")
                     if (details.mergeable != null) {
                         appendLine("Mergeable: ${details.mergeable} (${details.mergeableState ?: "-"})")
@@ -158,21 +162,30 @@ class GitPullRequestsTool : Tool {
     }
 }
 
-class GitMergePullRequestTool : Tool {
+class GitMergePullRequestTool internal constructor(
+    /** Test seam: production uses the default and resolves from app settings. */
+    private val connectionOverride: (suspend (ToolContext) -> GitConnection)? = null
+) : Tool {
     override val name = "GitMergePullRequest"
 
     override val description = """
-        Merge an existing pull request on the configured host. Mutating and irreversible on
-        the remote: the user approves every merge.
-        Pass `number`, and optionally `method` (merge, squash or rebase — whichever the host
-        reports supporting) and `commitTitle`. The tool names the repository, the pull
-        request, and its head and base before merging, and reports the resulting merge
-        state.
+        Merge a pull request you have ALREADY reviewed. Mutating and irreversible on the
+        remote: the user approves every merge.
+        Required: `number`, `expectHead`, `expectBase` and `expectHeadSha` — the head and base
+        branches and the head commit SHA exactly as reported by GitPullRequests/GitPullRequest.
+        The tool re-reads the pull request immediately before merging and REFUSES when any of
+        them no longer matches; the host additionally rejects the merge if the head moves in
+        between. A refusal never means "retry with the new values": re-inspect and let the
+        user approve the new state.
+        Optional: `method` (merge, squash or rebase) and `commitTitle`.
     """.trimIndent()
 
     override val parametersSchema: JsonElement = jsonSchema {
         string("repository", "owner/repo. Omit to use the repository Studio is pointed at.")
         integer("number", "Pull request number to merge.", required = true)
+        string("expectHead", "Head branch exactly as reviewed.", required = true)
+        string("expectBase", "Base branch exactly as reviewed.", required = true)
+        string("expectHeadSha", "Head commit SHA exactly as reviewed.", required = true)
         string("method", "merge (default), squash or rebase.")
         string("commitTitle", "Optional merge commit title.")
     }
@@ -187,7 +200,7 @@ class GitMergePullRequestTool : Tool {
         args.get("number")?.asInt?.let { "Merging pull request #$it" }
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
-        val connection = resolveGitConnection(ctx)
+        val connection = ctx.gitConnection(connectionOverride)
         if (!connection.hasToken) return ToolResult.ok(notConnectedMessage(connection))
         connection.failure?.let { return ToolResult.error("GitMergePullRequest: $it") }
         val provider = connection.provider
@@ -198,18 +211,20 @@ class GitMergePullRequestTool : Tool {
             ?: return ToolResult.error("GitMergePullRequest: `number` is required.")
         val ref = repoRef(owner, repo)
 
-        // Read first so the description states what is about to be merged, and so an
-        // already-closed or unmergeable pull request fails before any remote change.
-        val details = when (val r = provider.changeRequest(ref, number)) {
-            is GitResult.Success -> r.value
-            is GitResult.Failure -> return ToolResult.error("GitMergePullRequest: ${r.message}")
-        }
-        val pull = details.pull
-        if (details.mergeable == false) {
-            return ToolResult.error(
-                "GitMergePullRequest: #$number is not mergeable (conflicts or blocked checks)."
+        // What the user reviewed. All three are mandatory; a merge without them is an
+        // unverified merge, which this tool no longer performs.
+        val expectHead = argString(args, "expectHead")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return ToolResult.error(
+                "GitMergePullRequest: `expectHead` is required — pass the head branch you reviewed."
             )
-        }
+        val expectBase = argString(args, "expectBase")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return ToolResult.error(
+                "GitMergePullRequest: `expectBase` is required — pass the base branch you reviewed."
+            )
+        val expectHeadSha = argString(args, "expectHeadSha")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return ToolResult.error(
+                "GitMergePullRequest: `expectHeadSha` is required — pass the head commit you reviewed."
+            )
 
         val method = argString(args, "method")?.takeIf { it.isNotBlank() } ?: "merge"
         if (method !in setOf("merge", "squash", "rebase")) {
@@ -217,7 +232,41 @@ class GitMergePullRequestTool : Tool {
         }
         val title = argString(args, "commitTitle")?.takeIf { it.isNotBlank() }
 
-        val mergeResult = when (val r = provider.mergeChangeRequest(ref, number, title, method)) {
+        // A single fresh read decides: earlier reads describe a pull request that may since
+        // have moved, and `mergeable` is host-computed from that older state.
+        val live = when (val r = provider.changeRequest(ref, number)) {
+            is GitResult.Success -> r.value
+            is GitResult.Failure -> return ToolResult.error("GitMergePullRequest: ${r.message}")
+        }
+        if (live.mergeable == false) {
+            return ToolResult.error(
+                "GitMergePullRequest: #$number is not mergeable (conflicts or blocked checks)."
+            )
+        }
+
+        // Identical rules to the Studio button, so the two paths cannot drift apart.
+        val refusal = MergeGuard.check(
+            expected = MergeGuard.Expected(
+                repository = ref,
+                number = number,
+                headRef = expectHead,
+                baseRef = expectBase,
+                headSha = expectHeadSha
+            ),
+            liveRepository = ref,
+            livePull = live.pull,
+            liveHeadSha = live.headSha
+        )
+        if (refusal != null) {
+            return ToolResult.error("GitMergePullRequest: ${refusal.reason}")
+        }
+
+        // The comparison above is still not atomic. Repeating the reviewed SHA makes the
+        // host refuse a merge whose head moved in the window between the read and this
+        // call (GitHub `sha`, Gitea `head_commit_id`, both answered with 409).
+        val mergeResult = when (
+            val r = provider.mergeChangeRequest(ref, number, title, method, expectHeadSha)
+        ) {
             is GitResult.Failure -> return ToolResult.error("GitMergePullRequest: ${r.message}")
             is GitResult.Success -> r.value
         }
@@ -230,7 +279,8 @@ class GitMergePullRequestTool : Tool {
         return ToolResult.ok(
             buildString {
                 appendLine(
-                    "Merged #$number ($method) in $owner/$repo: ${pull.headRef} -> ${pull.baseRef}"
+                    "Merged #$number ($method) in $owner/$repo: " +
+                        "${live.pull.headRef} (${live.headSha.take(12)}) -> ${live.pull.baseRef}"
                 )
                 mergeResult.sha?.let { appendLine("Merge commit: $it") }
                 mergeResult.message?.takeIf { it.isNotBlank() }?.let { appendLine(it) }

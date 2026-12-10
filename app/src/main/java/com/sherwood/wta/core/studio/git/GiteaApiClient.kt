@@ -235,11 +235,15 @@ internal class GiteaApiClient(
         repo: String,
         number: Int,
         commitTitle: String?,
-        method: String
+        method: String,
+        expectedHeadSha: String? = null
     ): GitResult<GitMergeResult> {
         val body = JsonObject().apply {
             addProperty("do", GITEA_MERGE_METHODS[method.lowercase()] ?: "merge")
             commitTitle?.takeIf { it.isNotBlank() }?.let { addProperty("merge_title_field", it) }
+            // Gitea compares this against the live head commit inside the merge and answers
+            // 409 "head out of date" when it moved — the same guarantee GitHub's `sha` gives.
+            expectedHeadSha?.takeIf { it.isNotBlank() }?.let { addProperty("head_commit_id", it) }
         }
         return when (val merged = sendEmpty(
             "POST",
