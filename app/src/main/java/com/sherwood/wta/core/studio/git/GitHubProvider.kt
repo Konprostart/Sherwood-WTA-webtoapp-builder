@@ -7,6 +7,7 @@ import com.sherwood.wta.core.network.NetworkModule
 import com.sherwood.wta.core.studio.EndpointConfig
 import com.sherwood.wta.core.studio.EndpointSettingsStore
 import com.sherwood.wta.core.studio.GitHubApiClient
+import okhttp3.OkHttpClient
 import java.io.File
 
 /**
@@ -27,10 +28,16 @@ class GitHubProvider(
     private val tokenProvider: GitTokenProvider =
         GitCredentialStore(context).tokenProvider(
             GitCredentialKey(GitProviderId.GITHUB, GITHUB_HOST)
-        )
+        ),
+    /**
+     * Transport seam. Production always takes the default; a test passes a client that
+     * trusts its own local certificate. The HTTPS urlGuard inside [GitHubApiClient] is
+     * NOT overridable this way and keeps rejecting plain-HTTP URLs in every case.
+     */
+    httpClient: OkHttpClient = NetworkModule.downloadClient
 ) : GitProvider {
 
-    private val api = GitHubApiClient(context, endpoints, tokenProvider)
+    private val api = GitHubApiClient(context, endpoints, tokenProvider, httpClient)
 
     /**
      * Kept lazy so a read-only Studio session never builds the publishing client, and so

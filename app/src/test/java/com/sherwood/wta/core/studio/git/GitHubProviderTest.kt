@@ -8,6 +8,8 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -23,8 +25,14 @@ import org.robolectric.annotation.Config
  * the provider is the adapter the agent's Git tools and the Studio tabs actually call, so a
  * wrong mapping here is a wrong product, not a wrong detail.
  *
- * The provider is built through its real constructor with an injected [EndpointConfig] and
- * token, so `GitHubApiClient` under it talks to MockWebServer. No network, no credentials.
+ * The provider is built through its real constructor with an injected [EndpointConfig],
+ * token and transport, so the real `GitHubApiClient` — including its real
+ * `GitHubUrlPolicy.requireHttps` guard — talks to a MockWebServer serving HTTPS with a
+ * certificate this test alone trusts.
+ *
+ * The server must be HTTPS: the provider's guard rejects plain-HTTP URLs outright, which is
+ * correct production behaviour. Trusting the certificate is a per-client setting here, not a
+ * JVM-wide one, and nothing is ever trusted except the certificate generated below.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -41,11 +49,32 @@ class GitHubProviderTest {
     val perTestTimeout: Timeout = Timeout.seconds(TO_TIMEOUT_SECONDS)
 
     private lateinit var server: MockWebServer
+    private lateinit var serverCertificates: HandshakeCertificates
+    private lateinit var client: OkHttpClient
 
     @Before
     fun setUp() {
+        // A certificate for 127.0.0.1 only. Nothing outside this test ever sees it, and the
+        // client below trusts this certificate and no other.
+        val certificate = HeldCertificate.Builder()
+            .addSubjectAlternativeName("127.0.0.1")
+            .build()
+        serverCertificates = HandshakeCertificates.Builder()
+            .heldCertificate(certificate)
+            .build()
+
         server = MockWebServer()
+        server.useHttps(serverCertificates.sslSocketFactory(), false)
         server.start()
+
+        // Trusts only the certificate above; system CAs are deliberately not included, so a
+        // real host could not be reached through this client either.
+        client = OkHttpClient.Builder()
+            .sslSocketFactory(
+                serverCertificates.sslSocketFactory(),
+                serverCertificates.trustManager
+            )
+            .build()
     }
 
     @After
@@ -56,6 +85,7 @@ class GitHubProviderTest {
 
     private fun provider(token: String? = TOKEN): GitHubProvider {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        // HTTPS: the provider's real urlGuard rejects http://, and these tests exercise it.
         val base = server.url("/").toString().trimEnd('/')
         return GitHubProvider(
             context = context,
@@ -63,7 +93,8 @@ class GitHubProviderTest {
                 githubApiBaseUrl = base,
                 githubWebBaseUrl = base
             ),
-            tokenProvider = { token }
+            tokenProvider = { token },
+            httpClient = client
         )
     }
 
