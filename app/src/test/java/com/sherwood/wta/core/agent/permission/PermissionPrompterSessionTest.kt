@@ -1,11 +1,10 @@
 package com.sherwood.wta.core.agent.permission
 
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Test
 
 /**
@@ -100,22 +99,32 @@ class PermissionPrompterSessionTest {
     fun `discarding never answers the request it drops`() = runBlocking {
         // The whole safety of the fix rests on this: a dropped prompt must not be
         // approved, denied or executed. It simply never reaches the UI and expires on the
-        // prompter's existing timeout. Here we assert it is never delivered at all.
+        // prompter's existing timeout.
+        //
+        // ORDER MATTERS. The request must be queued while NOTHING is collecting: the
+        // request flow is `receiveAsFlow()`, so an active collector would take the entry
+        // immediately and leave the discard with an empty channel. Previously a collector
+        // was started first, which made this test assert against the wrong situation.
         val prompter = PermissionPrompter()
-        val delivered = CompletableDeferred<PermissionRequest>()
-        // yield the dispatcher so the collector is actually subscribed before enqueuing;
-        // otherwise "nothing was delivered" would be vacuously true.
-        val collector = async {
-            prompter.requests.collect { delivered.complete(it) }
-        }
-        kotlinx.coroutines.yield()
+        val stale = request("perm-dropped", "session-old")
 
-        prompter.enqueueForTest(request("perm-dropped", "session-old"))
+        prompter.enqueueForTest(stale)
+        assertThat(prompter.requestsNotQueued).isFalse()
+
         prompter.discardPendingFor("session-new")
 
-        // Nothing is queued for the collector, so it stays suspended.
-        kotlinx.coroutines.delay(200)
-        assertThat(delivered.isCompleted).isFalse()
-        collector.cancel()
+        // Deterministic: the entry was definitely present before the discard, and the
+        // discard leaves nothing behind for a late subscriber to receive.
+        assertThat(prompter.requestsNotQueued).isTrue()
+
+        // Now attach the collector. `first()` would suspend forever if a stale request
+        // were still queued; the timeout turns that into an explicit failure instead.
+        val delivered = withTimeoutOrNull(1_000) { prompter.requests.first() }
+
+        assertThat(delivered).isNull()
+        // Requirement 5 — discarding must not answer the request. `discardPendingFor`
+        // never writes to the prompter's response channel (it only drains the request and
+        // choice channels), so no answer can be recorded on the caller's behalf: the
+        // waiting `request()` still settles only through its own timeout.
     }
 }
