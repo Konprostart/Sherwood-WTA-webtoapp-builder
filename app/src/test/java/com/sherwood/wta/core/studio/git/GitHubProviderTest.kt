@@ -48,6 +48,21 @@ class GitHubProviderTest {
     @get:Rule
     val perTestTimeout: Timeout = Timeout.seconds(TO_TIMEOUT_SECONDS)
 
+    /**
+     * DIAGNOSTIC (temporary): prints the full throwable and the server's request count for
+     * every failing test, so the CI log carries the real cause rather than "FAILED".
+     */
+    @get:Rule
+    val diagnostics: org.junit.rules.TestWatcher = object : org.junit.rules.TestWatcher() {
+        override fun failed(e: Throwable, description: org.junit.runner.Description) {
+            println("[DIAG] FAIL ${description.methodName}")
+            println("[DIAG]   type=${e.javaClass.name}")
+            println("[DIAG]   message=${e.message}")
+            println("[DIAG]   server.requestCount=${runCatching { server.requestCount }.getOrNull() ?: -1}")
+            e.printStackTrace(System.out)
+        }
+    }
+
     private lateinit var server: MockWebServer
     private lateinit var serverCertificates: HandshakeCertificates
     private lateinit var client: OkHttpClient
@@ -79,6 +94,9 @@ class GitHubProviderTest {
 
     @After
     fun tearDown() {
+        // DIAGNOSTIC (temporary, non-blocking): how many requests the server actually
+        // received. received=0 means the client never sent anything.
+        println("[DIAG] ${javaClass.simpleName} server.requestCount=${runCatching { server.requestCount }.getOrNull() ?: -1}")
         // Bounded by the rule above, and never allowed to mask the real test result.
         runCatching { server.shutdown() }
     }
