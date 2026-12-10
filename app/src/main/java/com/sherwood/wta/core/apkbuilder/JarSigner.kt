@@ -382,6 +382,14 @@ class JarSigner(private val context: Context) {
             return true
         }
 
+        // tryLoadCustomPkcs12() refuses rather than returning a plain "not found" when a
+        // custom keystore exists but cannot be opened. Continuing here would create the
+        // automatic keystore and sign with a different certificate than the user's — the
+        // exact substitution the refusal exists to prevent. This check has to live here,
+        // because initializeKey()'s own initError guard runs only after this function has
+        // already returned successfully.
+        if (initError != null) return false
+
         if (tryLoadOrCreateAutoPkcs12()) {
             currentSignerType = SignerType.PKCS12_AUTO
             return true
