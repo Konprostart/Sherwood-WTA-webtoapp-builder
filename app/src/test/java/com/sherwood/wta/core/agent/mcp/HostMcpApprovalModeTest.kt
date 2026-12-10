@@ -253,7 +253,7 @@ class HostMcpApprovalModeTest {
     }
 
     @Test
-    fun `applying a level drops grants earned under the previous one`() {
+    fun `applying a level drops grants earned under the previous one`(): Unit = runBlocking {
         HostMcpController.applyApprovalMode(AgentApprovalMode.CONFIRM_RISKY)
         HostMcpController.stop()
 
@@ -267,7 +267,7 @@ class HostMcpApprovalModeTest {
     // --- 9. the two prompters stay separate ----------------------------------
 
     @Test
-    fun `mcp keeps its own prompter and does not share the agent's`() {
+    fun `mcp keeps its own prompter and does not share the agent's`(): Unit = runBlocking {
         // Every PermissionChecker is bound to the prompter it was constructed with, and MCP
         // constructs its own. Two distinct prompter instances therefore exist per process
         // (agent + MCP), and an MCP request cannot be answered by the agent's dialog.
