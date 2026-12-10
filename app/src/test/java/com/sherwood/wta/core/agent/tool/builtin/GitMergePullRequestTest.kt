@@ -184,6 +184,8 @@ class GitMergePullRequestTest {
         val result = run(
             mergeTool(fake),
             "number" to 7,
+            "expectHead" to "feature/x",
+            "expectBase" to "main",
             "expectHeadSha" to "cccccccccccccccccccccccccccccccccccccccc"
         )
 
