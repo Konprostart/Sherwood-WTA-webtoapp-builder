@@ -11,7 +11,9 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -33,6 +35,17 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class GitHubApiClientTest {
 
+    /**
+     * Bounds the whole fixture, not just the test method.
+     *
+     * `@Test(timeout = ...)` would only cover the method body, and this class can hang in
+     * teardown instead: MockWebServer.shutdown() waits for its executor, and a request the
+     * client never closes leaves it waiting. The Timeout rule covers @Before and @After
+     * too, so a wedged server cannot stall the whole test task.
+     */
+    @get:Rule
+    val perTestTimeout: Timeout = Timeout.seconds(TO_TIMEOUT_SECONDS)
+
     private lateinit var server: MockWebServer
 
     @Before
@@ -43,7 +56,11 @@ class GitHubApiClientTest {
 
     @After
     fun tearDown() {
-        server.shutdown()
+        // shutdown() joins the server's executor, so a connection the client never closed
+        // would keep it waiting indefinitely. The Timeout rule above already bounds this
+        // method; runCatching additionally stops a cleanup failure from masking the real
+        // test result.
+        runCatching { server.shutdown() }
     }
 
     private fun client(token: String? = TOKEN) = GitHubApiClient(
@@ -550,5 +567,12 @@ class GitHubApiClientTest {
 
     private companion object {
         const val TOKEN = "test-token-not-a-credential"
+
+        /**
+         * Generous for a local request: every call here is answered by MockWebServer on
+         * loopback, and the baseline whole-suite run took 84 s. This is a hang detector,
+         * not a performance budget.
+         */
+        const val TO_TIMEOUT_SECONDS = 30L
     }
 }

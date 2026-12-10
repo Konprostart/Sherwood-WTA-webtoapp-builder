@@ -10,7 +10,9 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -28,6 +30,16 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class GitHubProviderTest {
 
+    /**
+     * Bounds the whole fixture, including @Before and @After.
+     *
+     * The hang this guards against may well be in teardown rather than in a test body:
+     * MockWebServer.shutdown() joins its executor, and a request the provider never closed
+     * leaves that join waiting. A plain `@Test(timeout = ...)` would not cover it.
+     */
+    @get:Rule
+    val perTestTimeout: Timeout = Timeout.seconds(TO_TIMEOUT_SECONDS)
+
     private lateinit var server: MockWebServer
 
     @Before
@@ -38,7 +50,8 @@ class GitHubProviderTest {
 
     @After
     fun tearDown() {
-        server.shutdown()
+        // Bounded by the rule above, and never allowed to mask the real test result.
+        runCatching { server.shutdown() }
     }
 
     private fun provider(token: String? = TOKEN): GitHubProvider {
@@ -448,5 +461,8 @@ class GitHubProviderTest {
 
     private companion object {
         const val TOKEN = "test-token-not-a-credential"
+
+        /** Hang detector, not a performance budget: every call is served on loopback. */
+        const val TO_TIMEOUT_SECONDS = 30L
     }
 }
