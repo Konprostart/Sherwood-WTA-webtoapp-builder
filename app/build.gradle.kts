@@ -226,6 +226,16 @@ android {
         }
     }
 
+    // DIAGNOSTIC (temporary): surface test stdout/stderr and full exception traces in the
+    // CI log. Without this Gradle discards println() output, so the [DIAG] instrumentation
+    // in the GitHub suites never reaches the log and the real cause stays invisible.
+    tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+        testLogging {
+            showStandardStreams = true
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
+
     lint {
 
         disable += "NullSafeMutableLiveData"
