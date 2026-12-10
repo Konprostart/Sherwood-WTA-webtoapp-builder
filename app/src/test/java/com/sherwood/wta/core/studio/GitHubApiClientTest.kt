@@ -586,7 +586,7 @@ class GitHubApiClientTest {
     }
 
     private companion object {
-        const val TOKEN = "test-token-not-a-credential"
+        const val TOKEN = "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
         /**
          * Generous for a local request: every call here is answered by MockWebServer on

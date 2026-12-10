@@ -509,7 +509,7 @@ class GitHubProviderTest {
     }
 
     private companion object {
-        const val TOKEN = "test-token-not-a-credential"
+        const val TOKEN = "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
         /** Hang detector, not a performance budget: every call is served on loopback. */
         const val TO_TIMEOUT_SECONDS = 30L
