@@ -80,7 +80,11 @@ class GitHubProviderTest {
 
         server = MockWebServer()
         server.useHttps(serverCertificates.sslSocketFactory(), false)
-        server.start()
+        // Bind to 127.0.0.1 so server.url() reports a host that matches the certificate's
+        // SAN. Started on the default address it reported "localhost", which OkHttp's
+        // RFC 2818 hostname check rejects even though the certificate itself is trusted.
+        // Nothing is relaxed here: verification stays on, only the address matches.
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
 
         // Trusts only the certificate above; system CAs are deliberately not included, so a
         // real host could not be reached through this client either.
