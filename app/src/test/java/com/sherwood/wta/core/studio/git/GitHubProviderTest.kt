@@ -84,11 +84,44 @@ class GitHubProviderTest {
 
         // Trusts only the certificate above; system CAs are deliberately not included, so a
         // real host could not be reached through this client either.
+        //
+        // DIAGNOSTIC (temporary): the socket factory must come from an SSLContext that was
+        // itself initialised with the wrapped trust manager. Taking it from
+        // serverCertificates (already bound to the original manager) and passing `spied`
+        // separately would prove nothing, because that factory would never see `spied`.
+        val baseTrust = serverCertificates.trustManager
+        val spied = object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) =
+                baseTrust.checkClientTrusted(chain, authType)
+
+            override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {
+                println("[DIAG-TLS] checkServerTrusted CALLED chains=${chain.size} authType=$authType")
+                println("[DIAG-TLS]   leaf subject=${chain.firstOrNull()?.subjectX500Principal}")
+                println("[DIAG-TLS]   issuer=${chain.firstOrNull()?.issuerX500Principal}")
+                try {
+                    baseTrust.checkServerTrusted(chain, authType)
+                    println("[DIAG-TLS]   -> base trust manager ACCEPTED")
+                } catch (e: Exception) {
+                    println("[DIAG-TLS]   -> base trust manager REJECTED: ${e.javaClass.name}: ${e.message}")
+                    throw e
+                }
+            }
+
+            override fun getAcceptedIssuers() = baseTrust.acceptedIssuers
+        }
+
+        // Re-use the exact provider the HandshakeCertificates context chose, so the
+        // experiment measures that provider and not a different one.
+        val underlying = serverCertificates.sslContext()
+        println("[DIAG-TLS] ctxProvider=${underlying.provider.name} (${underlying.provider.javaClass.name})")
+        println("[DIAG-TLS] origSocketFactory=${serverCertificates.sslSocketFactory().javaClass.name}")
+
+        val diagContext = javax.net.ssl.SSLContext.getInstance("TLS", underlying.provider)
+        diagContext.init(null, arrayOf<javax.net.ssl.TrustManager>(spied), java.security.SecureRandom())
+        println("[DIAG-TLS] diagSocketFactory=${diagContext.socketFactory.javaClass.name}")
+
         client = OkHttpClient.Builder()
-            .sslSocketFactory(
-                serverCertificates.sslSocketFactory(),
-                serverCertificates.trustManager
-            )
+            .sslSocketFactory(diagContext.socketFactory, spied)
             // DIAGNOSTIC (temporary): capture the transport exception that the client's
             // own catch block reduces to a bare NETWORK failure. Prints the class, message,
             // cause chain and stack, then rethrows the SAME exception unchanged so
