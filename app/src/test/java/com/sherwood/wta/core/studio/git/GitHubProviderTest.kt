@@ -148,10 +148,22 @@ class GitHubProviderTest {
         runCatching { server.shutdown() }
     }
 
+    /**
+     * The server's own URL with the host the certificate names.
+     *
+     * MockWebServer builds its URL from `address.canonicalHostName`, which resolves 127.0.0.1
+     * back to "localhost" even when bound explicitly. That makes the generated URL disagree
+     * with the certificate's SAN, and OkHttp's RFC 2818 check then fails with
+     * SSLPeerUnverifiedException. Only the host is replaced; scheme, port and path stay as
+     * the server reported them, so HTTPS and the port are untouched.
+     */
+    private fun serverUrl(path: String = "/"): String =
+        server.url(path).newBuilder().host("127.0.0.1").build().toString().trimEnd('/')
+
     private fun provider(token: String? = TOKEN): GitHubProvider {
         val context = ApplicationProvider.getApplicationContext<Context>()
         // HTTPS: the provider's real urlGuard rejects http://, and these tests exercise it.
-        val base = server.url("/").toString().trimEnd('/')
+        val base = serverUrl()
         return GitHubProvider(
             context = context,
             endpoints = EndpointConfig(
@@ -479,7 +491,7 @@ class GitHubProviderTest {
                 name = "a.zip",
                 sizeInBytes = 5,
                 expired = false,
-                archiveDownloadUrl = server.url("/dl/a.zip").toString(),
+                archiveDownloadUrl = serverUrl("/dl/a.zip"),
                 createdAt = null,
                 workflowRunId = 42
             )
@@ -518,7 +530,7 @@ class GitHubProviderTest {
                 name = "app.apk",
                 sizeInBytes = 3,
                 contentType = null,
-                apiDownloadUrl = server.url("/assets/5").toString(),
+                apiDownloadUrl = serverUrl("/assets/5"),
                 state = "uploaded"
             )
 
