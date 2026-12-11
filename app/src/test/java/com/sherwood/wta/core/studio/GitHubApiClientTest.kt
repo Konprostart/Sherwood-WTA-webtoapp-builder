@@ -46,21 +46,6 @@ class GitHubApiClientTest {
     @get:Rule
     val perTestTimeout: Timeout = Timeout.seconds(TO_TIMEOUT_SECONDS)
 
-    /**
-     * DIAGNOSTIC (temporary): prints the full throwable and the server's request count for
-     * every failing test, so the CI log carries the real cause rather than "FAILED".
-     */
-    @get:Rule
-    val diagnostics: org.junit.rules.TestWatcher = object : org.junit.rules.TestWatcher() {
-        override fun failed(e: Throwable, description: org.junit.runner.Description) {
-            println("[DIAG] FAIL ${description.methodName}")
-            println("[DIAG]   type=${e.javaClass.name}")
-            println("[DIAG]   message=${e.message}")
-            println("[DIAG]   server.requestCount=${runCatching { server.requestCount }.getOrNull() ?: -1}")
-            e.printStackTrace(System.out)
-        }
-    }
-
     private lateinit var server: MockWebServer
 
     @Before
@@ -71,11 +56,6 @@ class GitHubApiClientTest {
 
     @After
     fun tearDown() {
-        // DIAGNOSTIC (temporary, non-blocking): how many requests the server actually
-        // received. A hang with received=0 means the client never sent anything; a hang
-        // with received>0 means the request arrived and the test is stuck elsewhere.
-        // `requestCount` is a plain counter, so this can never block.
-        println("[DIAG] ${javaClass.simpleName} server.requestCount=${runCatching { server.requestCount }.getOrNull() ?: -1}")
         // shutdown() joins the server's executor, so a connection the client never closed
         // would keep it waiting indefinitely. The Timeout rule above already bounds this
         // method; runCatching additionally stops a cleanup failure from masking the real

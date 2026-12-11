@@ -48,21 +48,6 @@ class GitHubProviderTest {
     @get:Rule
     val perTestTimeout: Timeout = Timeout.seconds(TO_TIMEOUT_SECONDS)
 
-    /**
-     * DIAGNOSTIC (temporary): prints the full throwable and the server's request count for
-     * every failing test, so the CI log carries the real cause rather than "FAILED".
-     */
-    @get:Rule
-    val diagnostics: org.junit.rules.TestWatcher = object : org.junit.rules.TestWatcher() {
-        override fun failed(e: Throwable, description: org.junit.runner.Description) {
-            println("[DIAG] FAIL ${description.methodName}")
-            println("[DIAG]   type=${e.javaClass.name}")
-            println("[DIAG]   message=${e.message}")
-            println("[DIAG]   server.requestCount=${runCatching { server.requestCount }.getOrNull() ?: -1}")
-            e.printStackTrace(System.out)
-        }
-    }
-
     private lateinit var server: MockWebServer
     private lateinit var serverCertificates: HandshakeCertificates
     private lateinit var client: OkHttpClient
@@ -115,35 +100,11 @@ class GitHubProviderTest {
 
         client = OkHttpClient.Builder()
             .sslSocketFactory(testContext.socketFactory, testTrust)
-            // DIAGNOSTIC (temporary): capture the transport exception that the client's
-            // own catch block reduces to a bare NETWORK failure. Prints the class, message,
-            // cause chain and stack, then rethrows the SAME exception unchanged so
-            // behaviour is untouched. No token, Authorization header or body is printed.
-            .addInterceptor { chain ->
-                try {
-                    chain.proceed(chain.request())
-                } catch (e: Exception) {
-                    println("[DIAG-TRANSPORT] ${chain.request().url.host} " +
-                        "${chain.request().url.encodedPath}: ${e.javaClass.name}: ${e.message}")
-                    var cause: Throwable? = e.cause
-                    var depth = 1
-                    while (cause != null) {
-                        println("[DIAG-TRANSPORT]   caused by [$depth] ${cause.javaClass.name}: ${cause.message}")
-                        cause = cause.cause
-                        depth++
-                    }
-                    e.printStackTrace(System.out)
-                    throw e
-                }
-            }
             .build()
     }
 
     @After
     fun tearDown() {
-        // DIAGNOSTIC (temporary, non-blocking): how many requests the server actually
-        // received. received=0 means the client never sent anything.
-        println("[DIAG] ${javaClass.simpleName} server.requestCount=${runCatching { server.requestCount }.getOrNull() ?: -1}")
         // Bounded by the rule above, and never allowed to mask the real test result.
         runCatching { server.shutdown() }
     }

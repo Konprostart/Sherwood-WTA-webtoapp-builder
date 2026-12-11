@@ -226,12 +226,11 @@ android {
         }
     }
 
-    // DIAGNOSTIC (temporary): surface test stdout/stderr and full exception traces in the
-    // CI log. Without this Gradle discards println() output, so the [DIAG] instrumentation
-    // in the GitHub suites never reaches the log and the real cause stays invisible.
+    // Full exception traces in the CI log, so a failing test reports its cause rather than
+    // a single "FAILED" line. Standard streams are left off: the temporary diagnostic
+    // println() calls that needed them have been removed.
     tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
         testLogging {
-            showStandardStreams = true
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
     }
