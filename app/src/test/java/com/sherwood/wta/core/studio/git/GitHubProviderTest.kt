@@ -89,6 +89,27 @@ class GitHubProviderTest {
                 serverCertificates.sslSocketFactory(),
                 serverCertificates.trustManager
             )
+            // DIAGNOSTIC (temporary): capture the transport exception that the client's
+            // own catch block reduces to a bare NETWORK failure. Prints the class, message,
+            // cause chain and stack, then rethrows the SAME exception unchanged so
+            // behaviour is untouched. No token, Authorization header or body is printed.
+            .addInterceptor { chain ->
+                try {
+                    chain.proceed(chain.request())
+                } catch (e: Exception) {
+                    println("[DIAG-TRANSPORT] ${chain.request().url.host} " +
+                        "${chain.request().url.encodedPath}: ${e.javaClass.name}: ${e.message}")
+                    var cause: Throwable? = e.cause
+                    var depth = 1
+                    while (cause != null) {
+                        println("[DIAG-TRANSPORT]   caused by [$depth] ${cause.javaClass.name}: ${cause.message}")
+                        cause = cause.cause
+                        depth++
+                    }
+                    e.printStackTrace(System.out)
+                    throw e
+                }
+            }
             .build()
     }
 
