@@ -636,6 +636,9 @@ class GitHubApiClient(
                 urlGuard(archiveUrl)
                 redirectClient.newCall(builder.build()).execute().use { response ->
                     if (!response.isSuccessful) {
+                        // Never leave a partial archive at the caller's target: the importer
+                        // treats whatever is there as a usable source tree.
+                        target.delete()
                         failureFrom(
                             response.code,
                             response.header("x-ratelimit-remaining"),
@@ -885,6 +888,9 @@ class GitHubApiClient(
             urlGuard(url)
             redirectClient.newCall(builder.build()).execute().use { response ->
                 if (!response.isSuccessful) {
+                    // A non-2xx response must not leave the caller's target in place: the
+                    // importer treats whatever sits at `target` as a usable archive.
+                    target.delete()
                     return failureFrom(
                         response.code,
                         response.header("x-ratelimit-remaining"),
@@ -893,7 +899,10 @@ class GitHubApiClient(
                     )
                 }
                 val body = response.body
-                    ?: return GitResult.Failure(GitFailureKind.UNEXPECTED, response.code, "Empty response")
+                    ?: run {
+                        target.delete()
+                        return GitResult.Failure(GitFailureKind.UNEXPECTED, response.code, "Empty response")
+                    }
                 try {
                     streamToFile(body.byteStream(), body.contentLength(), target) { }
                 } catch (e: IOException) {

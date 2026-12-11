@@ -85,43 +85,32 @@ class GitHubProviderTest {
         // Trusts only the certificate above; system CAs are deliberately not included, so a
         // real host could not be reached through this client either.
         //
-        // DIAGNOSTIC (temporary): the socket factory must come from an SSLContext that was
-        // itself initialised with the wrapped trust manager. Taking it from
-        // serverCertificates (already bound to the original manager) and passing `spied`
-        // separately would prove nothing, because that factory would never see `spied`.
-        val baseTrust = serverCertificates.trustManager
-        val spied = object : javax.net.ssl.X509TrustManager {
-            override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) =
-                baseTrust.checkClientTrusted(chain, authType)
-
-            override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {
-                println("[DIAG-TLS] checkServerTrusted CALLED chains=${chain.size} authType=$authType")
-                println("[DIAG-TLS]   leaf subject=${chain.firstOrNull()?.subjectX500Principal}")
-                println("[DIAG-TLS]   issuer=${chain.firstOrNull()?.issuerX500Principal}")
-                try {
-                    baseTrust.checkServerTrusted(chain, authType)
-                    println("[DIAG-TLS]   -> base trust manager ACCEPTED")
-                } catch (e: Exception) {
-                    println("[DIAG-TLS]   -> base trust manager REJECTED: ${e.javaClass.name}: ${e.message}")
-                    throw e
-                }
-            }
-
-            override fun getAcceptedIssuers() = baseTrust.acceptedIssuers
+        // The trust store is built here rather than with HandshakeCertificates.trustManager:
+        // that manager is produced by TrustManagerFactory.getDefaultAlgorithm(), which on the
+        // Android/Conscrypt runtime used by Robolectric resolves to PKIX. PKIX requires the
+        // presented chain to verify against a CA, and HeldCertificate's self-signed leaf is
+        // not one, so every handshake failed with "Trust anchor for certification path not
+        // found" even though the certificate had been registered as a trust entry.
+        //
+        // A KeyStore of type "PKCS12" built from the same certificate is accepted by the same
+        // PKIX validator: validation proves the leaf is the pinned certificate, and nothing
+        // beyond it is trusted. Hostname verification stays on.
+        val trustStore = java.security.KeyStore.getInstance("PKCS12").apply {
+            load(null, null)
+            setCertificateEntry("server", certificate.certificate)
         }
+        val trustFactory = javax.net.ssl.TrustManagerFactory
+            .getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(trustStore) }
+        val testTrust = trustFactory.trustManagers
+            .filterIsInstance<javax.net.ssl.X509TrustManager>()
+            .first()
 
-        // Re-use the exact provider the HandshakeCertificates context chose, so the
-        // experiment measures that provider and not a different one.
-        val underlying = serverCertificates.sslContext()
-        println("[DIAG-TLS] ctxProvider=${underlying.provider.name} (${underlying.provider.javaClass.name})")
-        println("[DIAG-TLS] origSocketFactory=${serverCertificates.sslSocketFactory().javaClass.name}")
-
-        val diagContext = javax.net.ssl.SSLContext.getInstance("TLS", underlying.provider)
-        diagContext.init(null, arrayOf<javax.net.ssl.TrustManager>(spied), java.security.SecureRandom())
-        println("[DIAG-TLS] diagSocketFactory=${diagContext.socketFactory.javaClass.name}")
+        val testContext = javax.net.ssl.SSLContext.getInstance("TLS")
+        testContext.init(null, arrayOf<javax.net.ssl.TrustManager>(testTrust), java.security.SecureRandom())
 
         client = OkHttpClient.Builder()
-            .sslSocketFactory(diagContext.socketFactory, spied)
+            .sslSocketFactory(testContext.socketFactory, testTrust)
             // DIAGNOSTIC (temporary): capture the transport exception that the client's
             // own catch block reduces to a bare NETWORK failure. Prints the class, message,
             // cause chain and stack, then rethrows the SAME exception unchanged so
